@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Webmail Demo</title>
+    <style>
+        :root {
+            --primary-color: #1a73e8;
+            --bg-color: #f1f3f4;
+            --text-color: #202124;
+            --border-color: #dadce0;
+            --hover-color: #f5f5f5;
+            --active-color: #e8f0fe;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: var(--text-color);
+            background-color: var(--bg-color);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* 顶部导航栏 */
+        header {
+            background-color: #fff;
+            padding: 8px 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid var(--border-color);
+            height: 64px;
+        }
+
+        .logo {
+            font-size: 22px;
+            font-weight: bold;
+            color: var(--primary-color);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .search-bar {
+            flex: 0 1 720px;
+            margin: 0 20px;
+        }
+
+        .search-bar input {
+            width: 100%;
+            padding: 12px 20px;
+            border: none;
+            border-radius: 8px;
+            background-color: var(--bg-color);
+            font-size: 16px;
+            outline: none;
+        }
+
+        .search-bar input:focus {
+            background-color: #fff;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+
+        .user-info {
+            font-size: 14px;
+            color: #5f6368;
+        }
+
+        /* 主体布局 */
+        .main-container {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+
+        /* 左侧边栏 */
+        aside {
+            width: 256px;
+            background-color: var(--bg-color);
+            padding: 16px 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .btn-compose {
+            background-color: #c2e7ff;
+            color: #001d35;
+            padding: 16px 24px;
+            border: none;
+            border-radius: 16px;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            margin-bottom: 16px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            transition: box-shadow 0.2s;
+            width: fit-content;
+        }
+
+        .btn-compose:hover {
+            box-shadow: 0 4px 8px rgba(0,0,0,0.15);
+        }
+
+        .nav-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 0 12px;
+            height: 32px;
+            align-items: center;
+            border-radius: 16px;
+            cursor: pointer;
+            font-size: 14px;
+            text-decoration: none;
+            color: inherit;
+        }
+
+        .nav-item.active {
+            background-color: var(--active-color);
+            color: #185abc;
+            font-weight: bold;
+        }
+
+        .nav-item:hover:not(.active) {
+            background-color: rgba(0,0,0,0.04);
+        }
+
+        /* 侧边栏底部固定区域 */
+        .aside-footer {
+            margin-top: auto; /* 推到最底部 */
+            padding-top: 16px;
+            border-top: 1px solid rgba(0,0,0,0.06);
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        /* 邮件列表区 */
+        .email-list {
+            width: 400px;
+            background-color: #fff;
+            border-right: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+        }
+
+        .email-item {
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--border-color);
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            position: relative;
+        }
+
+        .email-item:hover {
+            background-color: var(--hover-color);
+            box-shadow: inset 1px 0 0 var(--primary-color);
+        }
+
+        .email-item.unread {
+            font-weight: bold;
+            background-color: #f8f9fa;
+        }
+
+        .email-item.active {
+            background-color: var(--active-color);
+        }
+
+        .email-item-header {
+            display: flex;
+            justify-content: space-between;
+            font-size: 14px;
+        }
+
+        .email-item-time {
+            font-size: 12px;
+            color: #5f6368;
+            font-weight: normal;
+        }
+
+        .email-item-subject {
+            font-size: 14px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .email-item-body {
+            font-size: 12px;
+            color: #5f6368;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            font-weight: normal;
+        }
+
+        /* 右侧核心工作区（预览与写信共用） */
+        .content-panel {
+            flex: 1;
+            background-color: #fff;
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+        }
+
+        /* 邮件详情阅读状态 */
+        .email-view {
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .email-view-header {
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 16px;
+            margin-bottom: 20px;
+        }
+
+        .email-view-subject {
+            font-size: 22px;
+            margin-bottom: 16px;
+        }
+
+        .email-view-meta {
+            display: flex;
+            justify-content: space-between;
+            font-size: 14px;
+            color: #5f6368;
+        }
+
+        .email-view-body {
+            font-size: 15px;
+            line-height: 1.6;
+            color: #3c4043;
+        }
+
+        /* 内置写邮件状态 */
+        .compose-view {
+            padding: 24px;
+            display: none;
+            flex-direction: column;
+            height: 100%;
+        }
+
+        .compose-title {
+            font-size: 20px;
+            font-weight: bold;
+            margin-bottom: 20px;
+            color: var(--text-color);
+        }
+
+        .compose-form {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            flex: 1;
+        }
+
+        .form-group {
+            display: flex;
+            align-items: center;
+            border-bottom: 1px solid var(--border-color);
+            padding: 8px 0;
+        }
+
+        .form-group label {
+            width: 70px;
+            font-size: 14px;
+            color: #5f6368;
+        }
+
+        .form-group input {
+            flex: 1;
+            border: none;
+            outline: none;
+            font-size: 14px;
+        }
+
+        .compose-textarea {
+            flex: 1;
+            border: none;
+            outline: none;
+            resize: none;
+            font-size: 14px;
+            font-family: inherit;
+            line-height: 1.6;
+            padding-top: 16px;
+            min-height: 200px;
+        }
+
+        .compose-actions {
+            border-top: 1px solid var(--border-color);
+            padding-top: 16px;
+            display: flex;
+            gap: 12px;
+        }
+
+        .btn {
+            padding: 8px 24px;
+            border-radius: 4px;
+            font-weight: 500;
+            font-size: 14px;
+            cursor: pointer;
+            border: none;
+        }
+
+        .btn-send {
+            background-color: var(--primary-color);
+            color: white;
+        }
+
+        .btn-send:hover {
+            background-color: #1557b0;
+        }
+
+        .btn-cancel {
+            background-color: transparent;
+            color: #5f6368;
+            border: 1px solid var(--border-color);
+        }
+
+        .btn-cancel:hover {
+            background-color: var(--hover-color);
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo">📬 Webmail</div>
+        <div class="search-bar">
+            <input type="text" placeholder="搜索邮件...">
+        </div>
+        <div class="user-info">user@example.com</div>
+    </header>
+
+    <div class="main-container">
+        
+        <aside>
+            <button class="btn-compose" onclick="enterComposeMode()">✏️ 写信</button>
+            <a href="#" class="nav-item active" id="inboxNavItem" onclick="exitComposeMode()">
+                <span>收件箱</span>
+                <span>2</span>
+            </a>
+            <a href="#" class="nav-item" onclick="alert('进入已发送邮件箱（Demo仅收件箱可交互）')">
+                <span>已发送</span>
+                <span></span>
+            </a>
+            <a href="#" class="nav-item" onclick="alert('进入草稿箱（Demo仅收件箱可交互）')">
+                <span>草稿箱</span>
+                <span>1</span>
+            </a>
+            <a href="#" class="nav-item" onclick="alert('进入垃圾邮件箱（Demo仅收件箱可交互）')">
+                <span>垃圾邮件</span>
+                <span></span>
+            </a>
+
+            <div class="aside-footer">
+                <a href="#" class="nav-item" onclick="alert('打开系统设置')">
+                    <span>⚙️ 设置</span>
+                </a>
+                <a href="#" class="nav-item" style="color: #d93025;" onclick="confirmLogout()">
+                    <span>🚪 退出登录</span>
+                </a>
+            </div>
+        </aside>
+
+        <div class="email-list" id="emailList">
+            <div class="email-item unread active" onclick="switchEmail(this, 'mail1')">
+                <div class="email-item-header">
+                    <strong>GitHub Team</strong>
+                    <span class="email-item-time">14:32</span>
+                </div>
+                <div class="email-item-subject">[GitHub] 安全警报：发现依赖项漏洞</div>
+                <div class="email-item-body">尊敬的用户，我们在您仓库的生产环境依赖中发现了一个潜在的安全隐患...</div>
+            </div>
+
+            <div class="email-item unread" onclick="switchEmail(this, 'mail2')">
+                <div class="email-item-header">
+                    <strong>张三 (项目经理)</strong>
+                    <span class="email-item-time">上午 10:15</span>
+                </div>
+                <div class="email-item-subject">关于下周一项目复盘会议的通知</div>
+                <div class="email-item-body">各位好，下周一上午10:00我们将在1号会议室召开本季度的项目进度复盘会...</div>
+            </div>
+
+            <div class="email-item" onclick="switchEmail(this, 'mail3')">
+                <div class="email-item-header">
+                    <strong>OpenAI</strong>
+                    <span class="email-item-time">昨天</span>
+                </div>
+                <div class="email-item-subject">您的 API 账单已生成</div>
+                <div class="email-item-body">这是您 2026 年 4 季度的结算账单明细，请确认您的绑定信用卡余额充足...</div>
+            </div>
+        </div>
+
+        <div class="content-panel">
+            
+            <div class="email-view" id="emailView">
+                <div class="email-view-header">
+                    <h2 class="email-view-subject" id="viewSubject">[GitHub] 安全警报：发现依赖项漏洞</h2>
+                    <div class="email-view-meta">
+                        <span id="viewFrom">发件人: GitHub Team &lt;noreply@github.com&gt;</span>
+                        <span id="viewTime">时间: 2026年5月26日 14:32</span>
+                    </div>
+                </div>
+                <div class="email-view-body" id="viewBody">
+                    <p>尊敬的用户：</p><br>
+                    <p>我们在您仓库的生产环境依赖中发现了一个潜在的安全隐患（CVE-2026-XXXX）。</p>
+                    <p>请尽快运行 <code>npm audit fix</code> 或更新您的相关软件包以修补此漏洞。</p><br>
+                    <p>祝好，<br>GitHub 安全团队</p>
+                </div>
+            </div>
+
+            <div class="compose-view" id="composeView">
+                <div class="compose-title">新建邮件</div>
+                <div class="compose-form">
+                    <div class="form-group">
+                        <label for="toInput">收件人:</label>
+                        <input type="text" id="toInput" placeholder="example@domain.com">
+                    </div>
+                    <div class="form-group">
+                        <label for="subjectInput">主　题:</label>
+                        <input type="text" id="subjectInput" placeholder="请输入邮件主题">
+                    </div>
+                    <textarea class="compose-textarea" placeholder="在此输入邮件正文内容..."></textarea>
+                    
+                    <div class="compose-actions">
+                        <button class="btn btn-send" onclick="sendMail()">发送</button>
+                        <button class="btn btn-cancel" onclick="exitComposeMode()">取消</button>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        // 模拟数据源
+        const mailData = {
+            mail1: {
+                subject: "[GitHub] 安全警报：发现依赖项漏洞",
+                from: "GitHub Team <noreply@github.com>",
+                time: "2026年5月26日 14:32",
+                body: "<p>尊敬的用户：</p><br><p>我们在您仓库的生产环境依赖中发现了一个潜在的安全隐患（CVE-2026-XXXX）。</p><p>请尽快运行 <code>npm audit fix</code> 或更新您的相关软件包以修补此漏洞。</p><br><p>祝好，<br>GitHub 安全团队</p>"
+            },
+            mail2: {
+                subject: "关于下周一项目复盘会议的通知",
+                from: "张三 (项目经理) <zhangsan@company.com>",
+                time: "2026年5月26日 10:15",
+                body: "<p>各位好：</p><br><p>下周一上午 10:00 我们将在 1号会议室召开本季度的项目进度复盘会。</p><p>请大家提前准备好各自模块的 PPT 和数据总结，谢谢配合。</p>"
+            },
+            mail3: {
+                subject: "您的 API 账单已生成",
+                from: "OpenAI <billing@openai.com>",
+                time: "2026年5月25日 18:22",
+                body: "<p>嗨！</p><br><p>这是您 2026 年 4 季度的结算账单明细，请确认您的绑定信用卡余额充足。</p><p>如果您对本期账单有任何疑问，欢迎随时联系支持团队。</p>"
+            }
+        };
+
+        // 切换到写信模式
+        function enterComposeMode() {
+            document.getElementById('emailView').style.display = 'none';
+            document.getElementById('composeView').style.display = 'flex';
+            
+            // 移除所有导航高亮
+            document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
+            // 移除邮件列表项高亮
+            document.querySelectorAll('.email-item').forEach(item => item.classList.remove('active'));
+        }
+
+        // 退出写信模式（返回阅读区）
+        function exitComposeMode() {
+            document.getElementById('composeView').style.display = 'none';
+            document.getElementById('emailView').style.display = 'flex';
+            
+            // 重新高亮“收件箱”导航
+            document.getElementById('inboxNavItem').classList.add('active');
+
+            // 默认高亮列表中的第一个邮件项
+            const firstEmail = document.querySelector('.email-item');
+            if (firstEmail) {
+                firstEmail.click();
+            }
+        }
+
+        // 切换邮件查看
+        function switchEmail(element, mailId) {
+            document.getElementById('composeView').style.display = 'none';
+            document.getElementById('emailView').style.display = 'flex';
+            document.getElementById('inboxNavItem').classList.add('active');
+
+            document.querySelectorAll('.email-item').forEach(item => item.classList.remove('active'));
+            element.classList.add('active');
+            
+            element.classList.remove('unread');
+
+            const data = mailData[mailId];
+            if (data) {
+                document.getElementById('viewSubject').innerText = data.subject;
+                document.getElementById('viewFrom').innerText = `发件人: ${data.from}`;
+                document.getElementById('viewTime').innerText = `时间: ${data.time}`;
+                document.getElementById('viewBody').innerHTML = data.body;
+            }
+        }
+
+        // 模拟发送邮件
+        function sendMail() {
+            alert('邮件已成功发送！');
+            document.getElementById('toInput').value = '';
+            document.getElementById('subjectInput').value = '';
+            document.querySelector('.compose-textarea').value = '';
+            exitComposeMode();
+        }
+
+        // 模拟退出登录
+        function confirmLogout() {
+            if (confirm('确定要退出当前邮箱账号吗？')) {
+                alert('已退出登录。');
+            }
+        }
+    </script>
+</body>
+</html>
