@@ -19,6 +19,7 @@ import {
   Paperclip,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { ConfirmDialog } from "@/components/ui";
 
 interface WebmailContextType {
   composeOpen: boolean;
@@ -42,6 +43,7 @@ export default function WebmailLayout({
   const [email, setEmail] = useState<string>("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
 
   useEffect(() => {
     const token = localStorage.getItem("access_token");
@@ -56,6 +58,10 @@ export default function WebmailLayout({
   }, [router]);
 
   const handleLogout = () => {
+    setLogoutDialogOpen(true);
+  };
+
+  const confirmLogout = () => {
     localStorage.clear();
     router.replace("/auth/login");
   };
@@ -78,7 +84,7 @@ export default function WebmailLayout({
         {/* Top Header */}
         <header className="h-16 bg-white border-b border-surface-200/60 flex items-center px-4 lg:px-6 shrink-0 z-30">
           <button
-            className="lg:hidden mr-4 text-surface-500 hover:text-surface-700 transition-colors"
+            className="lg:hidden mr-4 text-surface-500 hover:text-surface-700 transition-colors cursor-pointer"
             onClick={() => setSidebarOpen(true)}
           >
             <Menu className="w-5 h-5" />
@@ -133,7 +139,7 @@ export default function WebmailLayout({
                   setComposeOpen(true);
                   setSidebarOpen(false);
                 }}
-                className="w-full flex items-center justify-center space-x-2 px-6 py-3.5 rounded-2xl bg-brand-100 text-brand-800 font-medium text-sm hover:bg-brand-200 hover:shadow-md transition-all duration-200 mb-4"
+                className="w-full flex items-center justify-center space-x-2 px-6 py-3.5 rounded-2xl bg-brand-100 text-brand-800 font-medium text-sm hover:bg-brand-200 hover:shadow-md transition-all duration-200 mb-4 cursor-pointer"
               >
                 <PenSquare className="w-4 h-4" />
                 <span>写邮件</span>
@@ -166,13 +172,17 @@ export default function WebmailLayout({
             </div>
 
             <div className="p-4 border-t border-surface-200/60 space-y-1">
-              <button className="w-full flex items-center space-x-3 px-4 py-2.5 rounded-2xl text-sm font-medium text-surface-600 hover:bg-white/60 transition-all">
+              <Link
+                href="/webmail/settings"
+                onClick={() => setSidebarOpen(false)}
+                className="w-full flex items-center space-x-3 px-4 py-2.5 rounded-2xl text-sm font-medium text-surface-600 hover:bg-white/60 transition-all"
+              >
                 <Settings className="w-5 h-5 text-surface-500" />
                 <span>设置</span>
-              </button>
+              </Link>
               <button
                 onClick={handleLogout}
-                className="w-full flex items-center space-x-3 px-4 py-2.5 rounded-2xl text-sm font-medium text-red-500 hover:bg-red-50 transition-all"
+                className="w-full flex items-center space-x-3 px-4 py-2.5 rounded-2xl text-sm font-medium text-red-500 hover:bg-red-50 transition-all cursor-pointer"
               >
                 <LogOut className="w-5 h-5" />
                 <span>退出登录</span>
@@ -193,7 +203,7 @@ export default function WebmailLayout({
                   setComposeOpen(true);
                   setSidebarOpen(false);
                 }}
-                className="w-full flex items-center justify-center space-x-2 px-6 py-3.5 rounded-2xl bg-brand-100 text-brand-800 font-medium text-sm hover:bg-brand-200 hover:shadow-md transition-all duration-200 mb-4"
+                className="w-full flex items-center justify-center space-x-2 px-6 py-3.5 rounded-2xl bg-brand-100 text-brand-800 font-medium text-sm hover:bg-brand-200 hover:shadow-md transition-all duration-200 mb-4 cursor-pointer"
               >
                 <PenSquare className="w-4 h-4" />
                 <span>写邮件</span>
@@ -226,13 +236,17 @@ export default function WebmailLayout({
             </div>
 
             <div className="p-4 border-t border-surface-200/60 space-y-1">
-              <button className="w-full flex items-center space-x-3 px-4 py-2.5 rounded-2xl text-sm font-medium text-surface-600 hover:bg-white/60 transition-all">
+              <Link
+                href="/webmail/settings"
+                onClick={() => setSidebarOpen(false)}
+                className="w-full flex items-center space-x-3 px-4 py-2.5 rounded-2xl text-sm font-medium text-surface-600 hover:bg-white/60 transition-all"
+              >
                 <Settings className="w-5 h-5 text-surface-500" />
                 <span>设置</span>
-              </button>
+              </Link>
               <button
                 onClick={handleLogout}
-                className="w-full flex items-center space-x-3 px-4 py-2.5 rounded-2xl text-sm font-medium text-red-500 hover:bg-red-50 transition-all"
+                className="w-full flex items-center space-x-3 px-4 py-2.5 rounded-2xl text-sm font-medium text-red-500 hover:bg-red-50 transition-all cursor-pointer"
               >
                 <LogOut className="w-5 h-5" />
                 <span>退出登录</span>
@@ -249,6 +263,18 @@ export default function WebmailLayout({
       {composeOpen && (
         <ComposeOverlay onClose={() => setComposeOpen(false)} />
       )}
+
+      {/* Logout Confirm Dialog */}
+      <ConfirmDialog
+        isOpen={logoutDialogOpen}
+        onClose={() => setLogoutDialogOpen(false)}
+        onConfirm={confirmLogout}
+        title="退出登录"
+        message="确定要退出登录吗？退出后需要重新输入邮箱和密码才能登录。"
+        confirmText="退出登录"
+        cancelText="取消"
+        variant="danger"
+      />
     </WebmailContext.Provider>
   );
 }
@@ -285,7 +311,7 @@ function ComposeOverlay({ onClose }: { onClose: () => void }) {
           </h2>
           <button
             onClick={onClose}
-            className="p-2 rounded-lg hover:bg-surface-100 text-surface-400 hover:text-surface-600 transition-colors"
+            className="p-2 rounded-lg hover:bg-surface-100 text-surface-400 hover:text-surface-600 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -340,7 +366,7 @@ function ComposeOverlay({ onClose }: { onClose: () => void }) {
         <div className="px-6 py-4 border-t border-surface-200/60 flex items-center justify-between">
           <button
             type="button"
-            className="p-2 rounded-lg text-surface-400 hover:text-surface-600 hover:bg-surface-100 transition-colors"
+            className="p-2 rounded-lg text-surface-400 hover:text-surface-600 hover:bg-surface-100 transition-colors cursor-pointer"
             title="附件功能开发中"
           >
             <Paperclip className="w-5 h-5" />
@@ -348,14 +374,14 @@ function ComposeOverlay({ onClose }: { onClose: () => void }) {
           <div className="flex items-center space-x-3">
             <button
               onClick={onClose}
-              className="btn-secondary"
+              className="btn-secondary cursor-pointer"
             >
               取消
             </button>
             <button
               onClick={handleSubmit}
               disabled={loading || success}
-              className="btn-primary disabled:opacity-50"
+              className="btn-primary disabled:opacity-50 cursor-pointer"
             >
               {loading ? (
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />

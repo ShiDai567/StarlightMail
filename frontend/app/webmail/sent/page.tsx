@@ -160,7 +160,7 @@ export default function SentPage() {
           <button
             onClick={handleRefresh}
             disabled={loading}
-            className="p-1.5 rounded-lg hover:bg-surface-100 text-surface-400 hover:text-surface-600 transition-colors"
+            className="p-1.5 rounded-lg hover:bg-surface-100 text-surface-400 hover:text-surface-600 transition-colors cursor-pointer"
           >
             <RefreshCw
               className={`w-4 h-4 ${loading ? "animate-spin" : ""}`}
@@ -230,7 +230,7 @@ export default function SentPage() {
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page === 1 || loading}
-              className="p-1.5 rounded-lg hover:bg-surface-100 text-surface-500 disabled:opacity-40 transition-colors"
+              className="p-1.5 rounded-lg hover:bg-surface-100 text-surface-500 disabled:opacity-40 transition-colors cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -238,7 +238,7 @@ export default function SentPage() {
             <button
               onClick={() => setPage((p) => p + 1)}
               disabled={!hasMore || loading}
-              className="p-1.5 rounded-lg hover:bg-surface-100 text-surface-500 disabled:opacity-40 transition-colors"
+              className="p-1.5 rounded-lg hover:bg-surface-100 text-surface-500 disabled:opacity-40 transition-colors cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -266,7 +266,7 @@ export default function SentPage() {
               <div className="flex items-center space-x-2">
                 <button
                   onClick={() => setSelectedId(null)}
-                  className="lg:hidden p-2 rounded-lg hover:bg-surface-100 text-surface-500 transition-colors"
+                  className="lg:hidden p-2 rounded-lg hover:bg-surface-100 text-surface-500 transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
@@ -278,7 +278,7 @@ export default function SentPage() {
                 <div className="inline-flex rounded-xl border border-surface-200 overflow-hidden bg-white shadow-sm">
                   <button
                     onClick={() => setViewMode("html")}
-                    className={`px-3 py-1.5 text-xs font-medium flex items-center space-x-1 transition-all ${
+                    className={`px-3 py-1.5 text-xs font-medium flex items-center space-x-1 transition-all cursor-pointer ${
                       viewMode === "html"
                         ? "bg-brand-50 text-brand-700"
                         : "text-surface-500 hover:bg-surface-50"
@@ -289,7 +289,7 @@ export default function SentPage() {
                   </button>
                   <button
                     onClick={() => setViewMode("text")}
-                    className={`px-3 py-1.5 text-xs font-medium flex items-center space-x-1 transition-all border-l border-surface-200 ${
+                    className={`px-3 py-1.5 text-xs font-medium flex items-center space-x-1 transition-all border-l border-surface-200 cursor-pointer ${
                       viewMode === "text"
                         ? "bg-brand-50 text-brand-700"
                         : "text-surface-500 hover:bg-surface-50"
@@ -301,7 +301,7 @@ export default function SentPage() {
                 </div>
                 <button
                   onClick={() => router.push(`/webmail/compose?reply=${detail.id}`)}
-                  className="btn-primary text-sm py-2 px-4"
+                  className="btn-primary text-sm py-2 px-4 cursor-pointer"
                 >
                   <Reply className="w-4 h-4 mr-1.5" />
                   回复

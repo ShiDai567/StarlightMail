@@ -11,6 +11,7 @@
 import json
 import logging
 import datetime
+import imaplib
 from django.http import JsonResponse
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
@@ -20,7 +21,7 @@ from django.conf import settings
 
 from apps.accounts.models import UserSession
 from apps.accounts.views import _decrypt_password
-from apps.mail.services import IMAPMailService, SMTPMailService, IMAPConnectionPool
+from apps.mail.services import IMAPMailService, SMTPMailService, IMAPConnectionPool, get_mail_config
 from apps.mail.models import UserMailAccount, SyncedMail
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,37 @@ def get_auth_user_session(request):
 
     password = _decrypt_password(session.password_encrypted)
     return session.user, session.email, password, session
+
+
+def _detect_sent_folder(email: str, password: str) -> str:
+    """
+    检测 Sent 文件夹名称的通用辅助函数。
+    避免在多个视图中重复检测逻辑。
+    """
+    sent_folder = "Sent"
+    try:
+        cfg = get_mail_config(email)
+        probe_conn = None
+        if cfg.imap_use_ssl:
+            probe_conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
+        else:
+            probe_conn = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
+
+        status, _ = probe_conn.login(email, password)
+        if status == "OK":
+            sent_folder = IMAPMailService.detect_sent_folder(probe_conn)
+        else:
+            logger.warning("IMAP login failed during Sent folder detection for %s", email)
+    except Exception as e:
+        logger.warning("Sent folder detection failed for %s: %s", email, str(e))
+    finally:
+        if probe_conn:
+            try:
+                probe_conn.logout()
+            except Exception:
+                pass
+
+    return sent_folder
 
 
 def _mail_to_dict(mail):
@@ -161,37 +193,7 @@ class SentMailView(View):
         page = int(request.GET.get("page", 1))
         page_size = int(request.GET.get("page_size", 20))
 
-        # 通过 SELECT 探测获取 Sent 文件夹的真实名称
-        sent_folder = "Sent"
-        cfg = None
-        try:
-            from apps.mail.services import get_mail_config
-            cfg = get_mail_config(email)
-        except Exception:
-            pass
-
-        if cfg:
-            probe_conn = None
-            try:
-                import imaplib
-                if cfg.imap_use_ssl:
-                    probe_conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
-                else:
-                    probe_conn = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
-
-                status, _ = probe_conn.login(email, password)
-                if status == "OK":
-                    sent_folder = IMAPMailService.detect_sent_folder(probe_conn)
-                else:
-                    logger.warning("IMAP login failed during Sent folder detection for %s", email)
-            except Exception as e:
-                logger.warning("Sent folder detection failed for %s: %s", email, str(e))
-            finally:
-                if probe_conn:
-                    try:
-                        probe_conn.logout()
-                    except Exception:
-                        pass
+        sent_folder = _detect_sent_folder(email, password)
 
         try:
             messages = IMAPMailService.list_mails(email, password, folder=sent_folder, page=page, page_size=page_size, user=user)
@@ -254,29 +256,7 @@ class SendMailView(View):
             try:
                 account = UserMailAccount.objects.filter(email=email).first()
                 if account:
-                    # 探测 Sent 文件夹名称（使用独立连接）
-                    sent_folder = "Sent"
-                    try:
-                        from apps.mail.services import get_mail_config
-                        cfg = get_mail_config(email)
-                        import imaplib
-                        probe_conn = None
-                        if cfg.imap_use_ssl:
-                            probe_conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
-                        else:
-                            probe_conn = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
-
-                        status, _ = probe_conn.login(email, password)
-                        if status == "OK":
-                            sent_folder = IMAPMailService.detect_sent_folder(probe_conn)
-                    except Exception:
-                        pass
-                    finally:
-                        if probe_conn:
-                            try:
-                                probe_conn.logout()
-                            except Exception:
-                                pass
+                    sent_folder = _detect_sent_folder(email, password)
 
                     SyncedMail.objects.create(
                         user_account=account,

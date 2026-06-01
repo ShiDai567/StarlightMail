@@ -15,12 +15,15 @@
     ·
     <a href="#快速开始">快速开始</a>
     ·
+    <a href="#docker-部署">Docker 部署</a>
+    ·
     <a href="#oauth2-第三方接入指南">OAuth2 指南</a>
   </p>
 
   <img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT License" />
   <img src="https://img.shields.io/badge/Node-20+-green.svg" alt="Node 20+" />
   <img src="https://img.shields.io/badge/Python-3.12+-blue.svg" alt="Python 3.12+" />
+  <img src="https://img.shields.io/badge/Docker-Ready-blue.svg" alt="Docker Ready" />
 </div>
 
 ---
@@ -34,6 +37,7 @@
 
 ### 自建 OAuth2 Provider
 - **标准 OAuth2.0 授权码模式**：支持第三方应用接入，完整实现 Authorize / Token / UserInfo 端点。
+- **数据库持久化存储**：Token 和授权码存储在 PostgreSQL 数据库中，支持分布式部署。
 - **Access / Refresh Token 双令牌体系**：Access Token 短期有效，Refresh Token 用于静默续期。
 - **应用注册与权限控制**：支持多应用注册，精细化 Scope 权限管理（profile、email、read:mail 等）。
 
@@ -58,6 +62,11 @@
 - [PostgreSQL](https://www.postgresql.org/) - 关系型数据持久化
 - [Celery + Redis](https://docs.celeryq.dev/) - 异步任务与缓存
 
+### DevOps
+- [Docker](https://www.docker.com/) - 容器化部署
+- [Docker Compose](https://docs.docker.com/compose/) - 多容器编排
+- [Nginx](https://nginx.org/) - 反向代理与负载均衡
+
 ---
 
 ## 项目架构
@@ -66,46 +75,60 @@
 StarlightMail/
 ├── .gitignore                    # 根级忽略规则
 ├── README.md                     # 项目说明文档
+├── docker-compose.yml            # Docker 多容器编排
 │
 ├── frontend/                     # 前端应用 (Next.js + TypeScript)
 │   ├── .env.development          # 开发环境变量
 │   ├── .env.production           # 生产环境变量
 │   ├── .env.example              # 环境变量模板
-│   ├── public/                   # 静态资源
+│   ├── Dockerfile                # 前端容器配置
+│   ├── .dockerignore             # Docker 忽略规则
 │   ├── app/                      # Next.js App Router
-│   │   ├── (landing)/            # 官方主页路由组
 │   │   ├── auth/                 # 登录页
 │   │   ├── oauth/                # 授权确认页
 │   │   ├── webmail/              # 邮箱客户端
 │   │   ├── layout.tsx            # 根布局
 │   │   └── globals.css           # 全局样式 & CSS 变量
 │   ├── components/               # 公共组件
-│   │   ├── ui/                   # 基础 UI 组件
+│   │   ├── ui/                   # 基础 UI 组件 (Button, Input, Card, Toast)
 │   │   └── layout/               # 布局组件
-│   ├── hooks/                    # 自定义 React Hooks
+│   ├── hooks/                    # 自定义 React Hooks (useAuth)
 │   ├── lib/                      # 工具函数 & API 封装
-│   │   └── api.ts                # 基于 fetch 的 API 客户端
-│   ├── styles/                   # 样式文件
+│   │   ├── api.ts                # 基于 fetch 的 API 客户端
+│   │   └── utils.ts              # 工具函数
 │   ├── types/                    # TypeScript 类型声明
-│   ├── tailwind.config.ts         # Tailwind 主题扩展配置
 │   └── package.json              # Node 依赖
 │
-└── backend/                      # 后端应用 (Django)
-    ├── .env.example              # 环境变量模板
-    ├── requirements.txt          # Python 依赖清单
-    ├── core/                     # 核心全局配置
-    │   ├── settings.py           # 主配置文件
-    │   ├── urls.py               # 根路由
-    │   └── wsgi.py               # WSGI 入口
-    ├── apps/
-    │   ├── accounts/             # 用户账户模块
-    │   ├── mail_service/         # 邮件收发服务
-    │   │   ├── services.py       # SMTP / IMAP 核心逻辑
-    │   │   └── urls.py           # 模块路由
-    │   └── oauth2/               # OAuth2 Provider
-    │       ├── views.py          # Authorize / Token / UserInfo
-    │       └── urls.py           # 模块路由
-    └── manage.py                 # Django CLI
+├── backend/                      # 后端应用 (Django)
+│   ├── .env.example              # 环境变量模板
+│   ├── Dockerfile                # 后端容器配置
+│   ├── .dockerignore             # Docker 忽略规则
+│   ├── requirements.txt          # Python 依赖清单
+│   ├── core/                     # 核心全局配置
+│   │   ├── settings.py           # 主配置文件
+│   │   ├── urls.py               # 根路由
+│   │   ├── wsgi.py               # WSGI 入口
+│   │   └── config_loader.py      # YAML 配置加载器
+│   ├── data/                     # 业务配置
+│   │   └── config.yaml           # 数据库/Redis/OAuth2/邮件域名配置
+│   ├── apps/
+│   │   ├── accounts/             # 用户账户模块
+│   │   │   ├── models.py         # User + UserSession 模型
+│   │   │   └── views.py          # 登录认证端点
+│   │   ├── mail/                 # 邮件服务模块
+│   │   │   ├── models.py         # 邮件数据模型
+│   │   │   ├── services.py       # SMTP / IMAP 核心逻辑
+│   │   │   └── views.py          # 邮件 API 端点
+│   │   └── oauth2/               # OAuth2 Provider
+│   │       ├── models.py         # OAuth2 数据模型
+│   │       ├── views.py          # Authorize / Token / UserInfo
+│   │       ├── authentication.py # DRF OAuth2 认证类
+│   │       └── urls.py           # 模块路由
+│   └── manage.py                 # Django CLI
+│
+└── nginx/                        # Nginx 配置
+    ├── nginx.conf                # 反向代理配置
+    └── ssl/                      # SSL 证书目录
 ```
 
 ---
@@ -154,14 +177,53 @@ python manage.py runserver 0.0.0.0:8000
 ```bash
 cd ../frontend
 
-# 安装依赖 (建议使用 pnpm)
-pnpm install
+# 安装依赖
+npm install
 
 # 启动开发服务器 (加载 .env.development)
-pnpm dev
+npm run dev
 ```
 
 浏览器访问 http://localhost:3000 即可看到应用。
+
+---
+
+## Docker 部署
+
+### 使用 Docker Compose 一键部署
+
+```bash
+# 克隆项目
+git clone https://github.com/your-org/StarlightMail.git
+cd StarlightMail
+
+# 启动所有服务
+docker-compose up -d
+
+# 查看日志
+docker-compose logs -f
+
+# 停止服务
+docker-compose down
+```
+
+### 服务组件
+
+| 服务 | 端口 | 说明 |
+|------|------|------|
+| PostgreSQL | 5432 | 数据库 |
+| Redis | 6379 | 缓存 |
+| Backend | 8000 | Django API |
+| Frontend | 3000 | Next.js 前端 |
+| Nginx | 80/443 | 反向代理 |
+
+### 环境变量配置
+
+部署前请修改以下文件中的配置：
+
+1. `docker-compose.yml` 中的数据库密码和 SECRET_KEY
+2. `backend/data/config.yaml` 中的邮件服务器配置
+3. `frontend/.env.production` 中的 API 地址
 
 ---
 
@@ -258,8 +320,53 @@ curl -H "Authorization: Bearer <ACCESS_TOKEN>" \
 |------|------|--------|
 | SECRET_KEY | Django 安全密钥 | (必填) |
 | DEBUG | 调试模式 | True |
-| DB_NAME/USER/PASSWORD | PostgreSQL 连接信息 | (必填) |
-| REDIS_URL | Redis 连接地址 | (必填) |
+| ALLOWED_HOSTS | 允许的主机名 | localhost,127.0.0.1 |
+| CORS_ALLOWED_ORIGINS | CORS 允许的来源 | http://localhost:3000 |
+
+### 后端 data/config.yaml
+
+| 配置项 | 说明 |
+|--------|------|
+| database.* | PostgreSQL 连接配置 |
+| redis.* | Redis 连接配置 |
+| oauth2.* | Token 过期时间配置 |
+| mail_domains.* | 邮件服务器域名配置 |
+
+---
+
+## 开发指南
+
+### 前端开发
+
+```bash
+# 启动开发服务器
+npm run dev
+
+# 类型检查
+npm run typecheck
+
+# 构建生产版本
+npm run build
+```
+
+### 后端开发
+
+```bash
+# 激活虚拟环境
+source .venv/bin/activate
+
+# 运行开发服务器
+python manage.py runserver
+
+# 运行测试
+python manage.py test
+
+# 创建数据库迁移
+python manage.py makemigrations
+
+# 应用数据库迁移
+python manage.py migrate
+```
 
 ---
 

@@ -172,7 +172,7 @@ function ComposeContent() {
                 <button
                   type="button"
                   onClick={() => insertTag("b")}
-                  className="px-3 py-1.5 text-xs font-medium text-surface-500 hover:bg-surface-50 transition-colors flex items-center space-x-1"
+                  className="px-3 py-1.5 text-xs font-medium text-surface-500 hover:bg-surface-50 transition-colors flex items-center space-x-1 cursor-pointer"
                   title="粗体"
                 >
                   <Bold className="w-3.5 h-3.5" />
@@ -180,7 +180,7 @@ function ComposeContent() {
                 <button
                   type="button"
                   onClick={() => insertTag("i")}
-                  className="px-3 py-1.5 text-xs font-medium text-surface-500 hover:bg-surface-50 transition-colors flex items-center space-x-1 border-l border-surface-200"
+                  className="px-3 py-1.5 text-xs font-medium text-surface-500 hover:bg-surface-50 transition-colors flex items-center space-x-1 border-l border-surface-200 cursor-pointer"
                   title="斜体"
                 >
                   <Italic className="w-3.5 h-3.5" />
@@ -188,7 +188,7 @@ function ComposeContent() {
                 <button
                   type="button"
                   onClick={() => insertTag("ul")}
-                  className="px-3 py-1.5 text-xs font-medium text-surface-500 hover:bg-surface-50 transition-colors flex items-center space-x-1 border-l border-surface-200"
+                  className="px-3 py-1.5 text-xs font-medium text-surface-500 hover:bg-surface-50 transition-colors flex items-center space-x-1 border-l border-surface-200 cursor-pointer"
                   title="列表"
                 >
                   <List className="w-3.5 h-3.5" />
@@ -196,7 +196,7 @@ function ComposeContent() {
                 <button
                   type="button"
                   onClick={() => insertTag("a")}
-                  className="px-3 py-1.5 text-xs font-medium text-surface-500 hover:bg-surface-50 transition-colors flex items-center space-x-1 border-l border-surface-200"
+                  className="px-3 py-1.5 text-xs font-medium text-surface-500 hover:bg-surface-50 transition-colors flex items-center space-x-1 border-l border-surface-200 cursor-pointer"
                   title="链接"
                 >
                   <LinkIcon className="w-3.5 h-3.5" />
@@ -217,7 +217,7 @@ function ComposeContent() {
           <div className="flex items-center justify-between pt-2">
             <button
               type="button"
-              className="p-2 rounded-lg text-surface-400 hover:text-surface-600 hover:bg-surface-100 transition-all"
+              className="p-2 rounded-lg text-surface-400 hover:text-surface-600 hover:bg-surface-100 transition-all cursor-pointer"
               title="附件功能开发中"
             >
               <Paperclip className="w-5 h-5" />

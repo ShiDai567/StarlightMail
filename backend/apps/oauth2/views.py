@@ -3,6 +3,8 @@ OAuth2 Provider 核心视图
 
 实现标准 OAuth2 授权码模式 (Authorization Code Flow) 的
 Authorize / Token / UserInfo 等关键端点。
+
+存储方式：数据库持久化（OAuth2AuthorizationCode / OAuth2AccessToken / OAuth2RefreshToken）
 """
 
 import json
@@ -17,8 +19,15 @@ from django.utils.decorators import method_decorator
 from django.contrib.auth import authenticate
 from django.core.cache import cache
 from django.conf import settings
+from django.utils import timezone
 
 from core.config_loader import config
+from apps.oauth2.models import (
+    OAuth2Application,
+    OAuth2AuthorizationCode,
+    OAuth2AccessToken,
+    OAuth2RefreshToken,
+)
 
 # ---------------------------------------------------------------------------
 # 配置加载：从 YAML 读取 OAuth2 客户端配置
@@ -54,16 +63,6 @@ def _load_oauth_clients() -> Dict[str, dict]:
 
 
 REGISTERED_CLIENTS: Dict[str, dict] = _load_oauth_clients()
-
-# key: authorization_code, value: {client_id, user_id, redirect_uri, scope, expires}
-AUTHORIZATION_CODES: Dict[str, dict] = {}
-
-# key: access_token, value: {client_id, user_id, scope, expires}
-ACCESS_TOKENS: Dict[str, dict] = {}
-
-# key: refresh_token, value: {client_id, user_id, scope, expires}
-REFRESH_TOKENS: Dict[str, dict] = {}
-
 
 # ---------------------------------------------------------------------------
 # Token 过期时间 (来自 YAML)
@@ -121,7 +120,6 @@ class AuthorizeView(View):
         except ValueError as e:
             return JsonResponse({"error": "invalid_client", "error_description": str(e)}, status=400)
 
-        # 实际生产中这里应该渲染 HTML 页面让终端用户确认
         return JsonResponse({
             "client_name": client["name"],
             "scopes": scope.split(" "),
@@ -155,15 +153,16 @@ class AuthorizeView(View):
                 error_redirect += f"&state={state}"
             return JsonResponse({"redirect_url": error_redirect})
 
-        # 生成授权码
+        # 生成授权码并存储到数据库
         code = make_authorization_code()
-        AUTHORIZATION_CODES[code] = {
-            "client_id": client_id,
-            "user_id": request.user.id if request.user.is_authenticated else "anonymous",  # 简化示例
-            "redirect_uri": redirect_uri,
-            "scope": scope,
-            "expires": datetime.datetime.utcnow() + datetime.timedelta(minutes=10),
-        }
+        OAuth2AuthorizationCode.objects.create(
+            code=code,
+            client_id=client_id,
+            user_id=request.user.id if request.user.is_authenticated else None,
+            redirect_uri=redirect_uri,
+            scope=scope,
+            expires_at=timezone.now() + datetime.timedelta(minutes=10),
+        )
 
         redirect_url = f"{redirect_uri}?code={code}"
         if state:
@@ -203,71 +202,81 @@ class TokenView(View):
             code = data.get("code")
             redirect_uri = data.get("redirect_uri")
 
-            auth = AUTHORIZATION_CODES.pop(code, None)
-            if not auth:
+            try:
+                auth_code = OAuth2AuthorizationCode.objects.get(code=code)
+            except OAuth2AuthorizationCode.DoesNotExist:
                 return JsonResponse({"error": "invalid_grant"}, status=400)
 
-            if auth["redirect_uri"] != redirect_uri:
+            if auth_code.redirect_uri != redirect_uri:
                 return JsonResponse({"error": "invalid_grant"}, status=400)
 
-            if datetime.datetime.utcnow() > auth["expires"]:
+            if timezone.now() > auth_code.expires_at:
                 return JsonResponse({"error": "invalid_grant", "error_description": "Code expired"}, status=400)
 
             access_token = make_token()
             refresh_token = make_token()
 
-            ACCESS_TOKENS[access_token] = {
-                "client_id": client_id,
-                "user_id": auth["user_id"],
-                "scope": auth["scope"],
-                "expires": datetime.datetime.utcnow() + datetime.timedelta(seconds=_ACCESS_TOKEN_EXPIRE_SECONDS),
-            }
+            # 存储到数据库
+            OAuth2AccessToken.objects.create(
+                token=access_token,
+                client_id=client_id,
+                user_id=auth_code.user_id,
+                scope=auth_code.scope,
+                expires_at=timezone.now() + datetime.timedelta(seconds=_ACCESS_TOKEN_EXPIRE_SECONDS),
+            )
 
-            REFRESH_TOKENS[refresh_token] = {
-                "client_id": client_id,
-                "user_id": auth["user_id"],
-                "scope": auth["scope"],
-                "expires": datetime.datetime.utcnow() + datetime.timedelta(seconds=_REFRESH_TOKEN_EXPIRE_SECONDS),
-            }
+            OAuth2RefreshToken.objects.create(
+                token=refresh_token,
+                client_id=client_id,
+                user_id=auth_code.user_id,
+                scope=auth_code.scope,
+                expires_at=timezone.now() + datetime.timedelta(seconds=_REFRESH_TOKEN_EXPIRE_SECONDS),
+            )
+
+            # 删除已使用的授权码（一次性使用）
+            auth_code.delete()
 
             return JsonResponse({
                 "access_token": access_token,
                 "token_type": "Bearer",
                 "expires_in": _ACCESS_TOKEN_EXPIRE_SECONDS,
                 "refresh_token": refresh_token,
-                "scope": auth["scope"],
+                "scope": auth_code.scope,
             })
 
         # Refresh Token 模式
         elif grant_type == "refresh_token":
             old_refresh = data.get("refresh_token")
-            token_data = REFRESH_TOKENS.get(old_refresh)
 
-            if not token_data:
+            try:
+                token_data = OAuth2RefreshToken.objects.get(token=old_refresh)
+            except OAuth2RefreshToken.DoesNotExist:
                 return JsonResponse({"error": "invalid_grant"}, status=400)
 
-            if datetime.datetime.utcnow() > token_data["expires"]:
+            if timezone.now() > token_data.expires_at:
                 return JsonResponse({"error": "invalid_grant", "error_description": "Refresh token expired"}, status=400)
 
             new_access = make_token()
             new_refresh = make_token()
 
-            ACCESS_TOKENS[new_access] = {
-                "client_id": client_id,
-                "user_id": token_data["user_id"],
-                "scope": token_data["scope"],
-                "expires": datetime.datetime.utcnow() + datetime.timedelta(seconds=_ACCESS_TOKEN_EXPIRE_SECONDS),
-            }
+            OAuth2AccessToken.objects.create(
+                token=new_access,
+                client_id=client_id,
+                user_id=token_data.user_id,
+                scope=token_data.scope,
+                expires_at=timezone.now() + datetime.timedelta(seconds=_ACCESS_TOKEN_EXPIRE_SECONDS),
+            )
 
-            REFRESH_TOKENS[new_refresh] = {
-                "client_id": client_id,
-                "user_id": token_data["user_id"],
-                "scope": token_data["scope"],
-                "expires": datetime.datetime.utcnow() + datetime.timedelta(seconds=_REFRESH_TOKEN_EXPIRE_SECONDS),
-            }
+            OAuth2RefreshToken.objects.create(
+                token=new_refresh,
+                client_id=client_id,
+                user_id=token_data.user_id,
+                scope=token_data.scope,
+                expires_at=timezone.now() + datetime.timedelta(seconds=_REFRESH_TOKEN_EXPIRE_SECONDS),
+            )
 
-            # 可选: 使旧 refresh_token 失效 (单点刷新策略)
-            # del REFRESH_TOKENS[old_refresh]
+            # 使旧 refresh_token 失效（单点刷新策略）
+            token_data.delete()
 
             return JsonResponse({
                 "access_token": new_access,
@@ -295,18 +304,24 @@ class UserInfoView(View):
             return JsonResponse({"error": "invalid_token"}, status=401)
 
         token = auth_header.split(" ")[1]
-        token_data = ACCESS_TOKENS.get(token)
 
-        if not token_data:
+        try:
+            token_obj = OAuth2AccessToken.objects.get(token=token)
+        except OAuth2AccessToken.DoesNotExist:
             return JsonResponse({"error": "invalid_token"}, status=401)
 
-        if datetime.datetime.utcnow() > token_data["expires"]:
+        if timezone.now() > token_obj.expires_at:
             return JsonResponse({"error": "token_expired"}, status=401)
 
-        # 简化示例: 生产中应从数据库查询用户
-        return JsonResponse({
-            "sub": token_data["user_id"],
-            "name": "示例用户",
-            "email": "user@example.com",
-            "scope": token_data["scope"],
-        })
+        # 从数据库查询用户信息
+        from apps.accounts.models import User
+        try:
+            user = User.objects.get(id=token_obj.user_id)
+            return JsonResponse({
+                "sub": str(user.id),
+                "name": user.display_name or user.username,
+                "email": user.email,
+                "scope": token_obj.scope,
+            })
+        except User.DoesNotExist:
+            return JsonResponse({"error": "user_not_found"}, status=404)
