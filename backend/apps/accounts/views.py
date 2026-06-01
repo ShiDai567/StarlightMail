@@ -1,30 +1,36 @@
 """
 认证相关视图
 
-登录时通过 IMAP 验证邮箱密码，成功后返回 access_token。
-后续邮件操作通过 Bearer Token 认证，从 token 中解析邮箱和密码。
+登录时通过 IMAP 验证邮箱密码，成功后创建 User + UserSession。
+后续邮件操作通过 Bearer Token 认证，从 UserSession 中解析用户信息。
 """
 
 import json
-import hashlib
 import logging
 import datetime
 from django.http import JsonResponse
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
+from django.utils import timezone
+from django.contrib.auth.hashers import make_password
 
-from apps.mail_service.services import IMAPConnectionPool, get_mail_config
+from apps.accounts.models import User, UserSession
+from apps.mail.services import IMAPConnectionPool
 
 logger = logging.getLogger(__name__)
 
-# 内存中的 token 存储: token -> {email, password, expires}
-# 生产环境应使用 Redis / 数据库
-MAIL_SESSIONS = {}
+
+def _encrypt_password(password: str) -> str:
+    """简单加密邮箱密码（生产环境应使用 AES 等对称加密）"""
+    import hashlib, base64
+    return base64.b64encode(password.encode()).decode()
 
 
-def make_session_token() -> str:
-    return hashlib.sha256(str(datetime.datetime.utcnow().timestamp()).encode()).hexdigest()
+def _decrypt_password(encrypted: str) -> str:
+    """解密邮箱密码"""
+    import base64
+    return base64.b64decode(encrypted.encode()).decode()
 
 
 @method_decorator(csrf_exempt, name="dispatch")
@@ -61,7 +67,6 @@ class LoginView(View):
         # 通过 IMAP 验证邮箱密码
         try:
             conn = IMAPConnectionPool.get_connection(email, password)
-            # 验证成功后关闭连接（不保留登录态，每次操作重新连接）
             conn.logout()
             IMAPConnectionPool.close_connection(email)
         except Exception as e:
@@ -70,24 +75,35 @@ class LoginView(View):
                 "message": str(e),
             }, status=401)
 
-        # 首次登录：触发全量同步
-        from apps.mail_service.services import IMAPMailService
+        # 创建或获取系统用户
+        username = email.split("@")[0]
+        user, created = User.objects.get_or_create(
+            email=email,
+            defaults={
+                "username": username,
+                "display_name": username,
+                "password": make_password(None),  # 无本地密码，IMAP 验证
+            },
+        )
+
+        # 创建登录会话（持久化到数据库）
+        encrypted_pwd = _encrypt_password(password)
+        session = UserSession.objects.create(
+            user=user,
+            email=email,
+            password_encrypted=encrypted_pwd,
+            expires_at=timezone.now() + datetime.timedelta(hours=24),
+        )
+
+        # 首次登录：触发全量同步（INBOX + Sent）
+        from apps.mail.services import IMAPMailService
         try:
-            IMAPMailService.full_sync(email, password)
+            IMAPMailService.sync_all(email, password, user=user, full=True)
         except Exception as sync_e:
             logger.warning("Initial full sync failed for %s: %s", email, str(sync_e))
 
-        # 生成 session token
-        token = make_session_token()
-        MAIL_SESSIONS[token] = {
-            "email": email,
-            "password": password,
-            # 注意：密码仅用于 IMAP/SMTP 实时操作，生产环境建议使用 OAuth2 IMAP 或应用密码
-            "expires": datetime.datetime.utcnow() + datetime.timedelta(hours=24),
-        }
-
         return JsonResponse({
-            "access_token": token,
+            "access_token": str(session.id),
             "token_type": "Bearer",
             "expires_in": 86400,
             "email": email,

@@ -4,7 +4,7 @@
 支持根据域名动态配置 SMTP / IMAP 服务器，
 提供邮件收发、列表查询、详情读取等能力。
 
-配置来源：/data/config.yaml 中的 mail_domains 节点
+配置来源：数据库 mail_domains 表（优先）或 /data/config.yaml（兼容）
 
 同步策略：
   1. 首次登录：全量拉取 IMAP → 存入数据库 (SyncedMail)
@@ -21,11 +21,12 @@ import threading
 from datetime import datetime, timezone
 from email.header import decode_header
 from email.parser import BytesParser
+from email.utils import parsedate_to_datetime
 from typing import List, Dict, Optional
 from dataclasses import dataclass
 
 from core.config_loader import config
-from apps.mail_service.models import UserMailAccount, SyncedMail
+from apps.mail.models import UserMailAccount, SyncedMail
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +203,7 @@ class IMAPConnectionPool:
 class SMTPMailService:
     """
     SMTP 邮件发送服务，根据发件人域名动态路由到对应的 SMTP 服务器。
+    发送后自动通过 IMAP APPEND 将邮件存入服务器端 Sent 文件夹。
     """
 
     @staticmethod
@@ -212,18 +214,11 @@ class SMTPMailService:
         subject: str,
         body: str,
     ) -> str:
-        """发送邮件并返回 message-id。"""
+        """发送邮件，同时存入 IMAP Sent 文件夹，返回 message-id。"""
         cfg = get_mail_config(from_email)
 
         try:
-            if cfg.smtp_use_tls:
-                server = smtplib.SMTP(cfg.smtp_host, cfg.smtp_port)
-                server.starttls()
-            else:
-                server = smtplib.SMTP(cfg.smtp_host, cfg.smtp_port)
-
-            server.login(from_email, password)
-
+            # === 1. 构建 MIME 消息 ===
             from email.mime.text import MIMEText
             from email.mime.multipart import MIMEMultipart
 
@@ -231,13 +226,26 @@ class SMTPMailService:
             msg["From"] = from_email
             msg["To"] = ", ".join(to_emails)
             msg["Subject"] = subject
+            msg["Date"] = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
             msg.attach(MIMEText(body, "html", "utf-8"))
 
+            # === 2. SMTP 发送 ===
+            if cfg.smtp_use_tls:
+                server = smtplib.SMTP(cfg.smtp_host, cfg.smtp_port)
+                server.starttls()
+            else:
+                server = smtplib.SMTP(cfg.smtp_host, cfg.smtp_port)
+
+            server.login(from_email, password)
             server.sendmail(from_email, to_emails, msg.as_string())
             server.quit()
 
-            message_id = str(uuid.uuid4())
+            message_id = msg["Message-ID"] or str(uuid.uuid4())
             logger.info("Email sent from %s to %s", from_email, to_emails)
+
+            # === 3. IMAP APPEND 到 Sent 文件夹（保存已发送副本） ===
+            IMAPMailService._append_to_sent(from_email, password, msg)
+
             return message_id
 
         except Exception as e:
@@ -254,6 +262,139 @@ class IMAPMailService:
     IMAP 邮件读取服务。
     支持首次全量同步和后续增量同步到本地数据库。
     """
+
+    # 常见 Sent 文件夹候选名（按优先级排列）
+    SENT_FOLDER_CANDIDATES = [
+        "Sent",
+        "Sent Messages",
+        "Sent Items",
+        "[Gmail]/Sent Mail",
+        "[Gmail]/Sent",
+        "Sent & Drafts",
+        "INBOX.Sent",
+        "INBOX.Sent Messages",
+    ]
+
+    # 需要同步的核心文件夹
+    CORE_FOLDERS = ["INBOX"]
+
+    @staticmethod
+    def _test_folder(conn: imaplib.IMAP4, folder: str) -> bool:
+        """
+        用 SELECT 命令试探文件夹是否存在且可访问。
+        SELECT 成功后立即 CLOSE，不影响后续操作。
+        比 LIST 更可靠，兼容所有 IMAP 服务器。
+        """
+        try:
+            status, _ = conn.select(folder)
+            if status == "OK":
+                conn.close()
+                return True
+        except Exception:
+            pass
+        return False
+
+    @staticmethod
+    def _test_folder_safe(conn: imaplib.IMAP4, folder: str) -> bool:
+        """
+        安全版本：用 NOOP 重置连接状态后再 SELECT，避免状态污染。
+        用于 detect_sent_folder 中逐个探测候选文件夹。
+        """
+        try:
+            # 先尝试 NOOP 重置状态
+            try:
+                conn.noop()
+            except Exception:
+                pass
+            status, _ = conn.select(folder)
+            if status == "OK":
+                conn.close()
+                return True
+            else:
+                # SELECT 失败也要 close，确保连接回到非选中状态
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                return False
+        except Exception:
+            # 异常时也尝试 close 以重置状态
+            try:
+                conn.close()
+            except Exception:
+                pass
+            return False
+
+    @staticmethod
+    def detect_sent_folder(conn: imaplib.IMAP4) -> str:
+        """
+        通过 SELECT 试探检测 Sent 文件夹的真实名称。
+        逐个尝试候选名称，第一个 SELECT 成功的即为真实文件夹名。
+        比 LIST 更可靠，兼容所有 IMAP 服务器。
+        使用 _test_folder_safe 确保每次探测后连接状态被正确重置。
+        """
+        for candidate in IMAPMailService.SENT_FOLDER_CANDIDATES:
+            try:
+                if IMAPMailService._test_folder_safe(conn, candidate):
+                    logger.info("Detected Sent folder: %s", candidate)
+                    return candidate
+            except Exception:
+                continue
+
+        logger.warning("No Sent folder detected via SELECT probe, falling back to 'Sent'")
+        return "Sent"
+
+    @staticmethod
+    def _append_to_sent(email: str, password: str, msg) -> bool:
+        """
+        通过 IMAP APPEND 将邮件存入服务器端 Sent 文件夹。
+        使用独立连接，避免连接池状态污染。
+        仅设置 \Seen 标志，兼容所有 IMAP 服务器（部分服务器不支持 \Sent）。
+        """
+        cfg = get_mail_config(email)
+        conn = None
+        try:
+            # 使用独立连接，而非连接池，确保干净的连接状态
+            if cfg.imap_use_ssl:
+                conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
+            else:
+                conn = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
+
+            status, _ = conn.login(email, password)
+            if status != "OK":
+                logger.warning("IMAP login failed for APPEND to Sent: %s", email)
+                return False
+
+            sent_folder = IMAPMailService.detect_sent_folder(conn)
+            logger.info("APPEND to Sent: folder='%s' for %s", sent_folder, email)
+
+            # IMAP APPEND 命令：APPEND "folder" (FLAGS) {size}\r\n
+            # Time2Internaldate 直接接受 datetime 对象（必须带时区）
+            now = datetime.now(timezone.utc)
+
+            raw_bytes = msg.as_bytes()
+            # 标记为已读 (\Seen)，兼容所有 IMAP 服务器
+            status, response = conn.append(
+                sent_folder,
+                "(\\Seen)",
+                now,
+                raw_bytes,
+            )
+            if status == "OK":
+                logger.info("IMAP APPEND to '%s' succeeded for %s", sent_folder, email)
+                return True
+            else:
+                logger.warning("IMAP APPEND to '%s' failed for %s: %s", sent_folder, email, response)
+                return False
+        except Exception as e:
+            logger.warning("IMAP APPEND to Sent failed for %s: %s", email, str(e))
+            return False
+        finally:
+            if conn:
+                try:
+                    conn.logout()
+                except Exception:
+                    pass
 
     @staticmethod
     def _parse_email_body(msg) -> tuple:
@@ -294,9 +435,9 @@ class IMAPMailService:
         return preview, html_body, text_body
 
     @staticmethod
-    def _sync_mails_to_db(email: str, conn: imaplib.IMAP4, folder: str = "INBOX", since_uid: str = None) -> int:
+    def _sync_mails_to_db(email: str, conn: imaplib.IMAP4, folder: str = "INBOX", since_uid: str = None, user=None) -> int:
         """
-        将 IMAP 邮件同步到本地数据库。
+        将指定 IMAP 文件夹的邮件同步到本地数据库。
         返回同步的邮件数量。
         """
         status, _ = conn.select(folder)
@@ -307,7 +448,7 @@ class IMAPMailService:
         # 获取所有 UID
         status, data = conn.uid("SEARCH", None, "ALL")
         if status != "OK":
-            logger.warning("SEARCH failed for %s: %s", email, data)
+            logger.warning("SEARCH failed for %s in folder %s: %s", email, folder, data)
             return 0
 
         uid_list = data[0].split()
@@ -322,7 +463,7 @@ class IMAPMailService:
             return 0
 
         # 获取或创建 UserMailAccount
-        account, _ = UserMailAccount.objects.get_or_create(email=email)
+        account, _ = UserMailAccount.objects.get_or_create(email=email, defaults={"user": user} if user else {})
 
         synced_count = 0
         for uid in uid_list:
@@ -349,6 +490,16 @@ class IMAPMailService:
                 date_str = msg.get("Date", "")
                 message_id = msg.get("Message-ID", "")
 
+                # 解析 Date 头为 datetime 对象
+                parsed_date = None
+                if date_str:
+                    try:
+                        parsed_date = parsedate_to_datetime(date_str)
+                    except Exception:
+                        pass
+                if not parsed_date:
+                    parsed_date = datetime.now(timezone.utc)
+
                 # 解析正文
                 preview, html_body, text_body = IMAPMailService._parse_email_body(msg)
 
@@ -365,7 +516,7 @@ class IMAPMailService:
                     subject=subject or "(无主题)",
                     sender=sender,
                     recipients=recipients,
-                    # date 转换略，实际中需要 email.utils parsedate 转换
+                    date=parsed_date,
                     message_id=message_id,
                     body_preview=preview,
                     body_html=html_body,
@@ -379,20 +530,55 @@ class IMAPMailService:
 
         return synced_count
 
+    # -------------------------------------------------------------------
+    # 通用同步接口
+    # -------------------------------------------------------------------
+
     @staticmethod
-    def full_sync(email: str, password: str, folder: str = "INBOX") -> int:
+    def _get_sync_folders(email: str, password: str) -> List[str]:
         """
-        首次全量同步：从 IMAP 拉取所有邮件并存入数据库。
+        获取需要同步的文件夹列表：INBOX + 检测到的 Sent 文件夹。
+        使用独立连接做 SELECT 探测，避免污染连接池状态。
+        """
+        folders = list(IMAPMailService.CORE_FOLDERS)
+
+        # 用独立连接探测 Sent 文件夹
+        cfg = get_mail_config(email)
+        probe_conn = None
+        try:
+            if cfg.imap_use_ssl:
+                probe_conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
+            else:
+                probe_conn = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
+
+            status, _ = probe_conn.login(email, password)
+            if status == "OK":
+                sent_folder = IMAPMailService.detect_sent_folder(probe_conn)
+                if sent_folder not in folders:
+                    folders.append(sent_folder)
+            else:
+                logger.warning("IMAP login failed during folder detection for %s", email)
+                folders.append("Sent")
+        except Exception as e:
+            logger.warning("Failed to detect sent folder for %s: %s", email, str(e))
+            folders.append("Sent")
+        finally:
+            if probe_conn:
+                try:
+                    probe_conn.logout()
+                except Exception:
+                    pass
+
+        return folders
+
+    @staticmethod
+    def _sync_single_folder(email: str, password: str, folder: str, since_uid: str = None, user=None) -> int:
+        """
+        安全地同步单个文件夹：独立连接 → 同步 → 关闭。
         """
         conn = IMAPConnectionPool.get_connection(email, password)
         try:
-            synced_count = IMAPMailService._sync_mails_to_db(email, conn, folder=folder)
-            account, _ = UserMailAccount.objects.get_or_create(email=email)
-            account.is_first_synced = True
-            account.last_synced_at = datetime.now(timezone.utc)
-            account.save()
-            logger.info("Full sync completed for %s: %d new mails", email, synced_count)
-            return synced_count
+            return IMAPMailService._sync_mails_to_db(email, conn, folder=folder, since_uid=since_uid, user=user)
         finally:
             try:
                 conn.close()
@@ -400,82 +586,106 @@ class IMAPMailService:
                 pass
 
     @staticmethod
-    def incremental_sync(email: str, password: str, folder: str = "INBOX") -> int:
+    def sync_all(email: str, password: str, full: bool = False, user=None) -> int:
         """
-        增量同步：只同步本地最新 UID 之后的邮件。
+        统一同步入口：自动检测所有文件夹并同步。
+        full=True  全量同步（首次登录 / 手动全量刷新）
+        full=False 增量同步（每次访问邮件列表时自动触发）
         """
         account = UserMailAccount.objects.filter(email=email).first()
-        if not account:
-            # 从来没有同步过，执行全量同步
-            return IMAPMailService.full_sync(email, password, folder=folder)
+        if not full and not account:
+            full = True
 
-        # 获取本地该文件夹最大的 UID
-        last_mail = (
-            SyncedMail.objects.filter(user_account=account, folder=folder)
-            .order_by("-imap_uid")
-            .first()
-        )
-        since_uid = last_mail.imap_uid if last_mail else None
+        folders = IMAPMailService._get_sync_folders(email, password)
+        total_synced = 0
 
-        conn = IMAPConnectionPool.get_connection(email, password)
-        try:
-            synced_count = IMAPMailService._sync_mails_to_db(email, conn, folder=folder, since_uid=since_uid)
-            account.last_synced_at = datetime.now(timezone.utc)
-            account.save()
-            logger.info("Incremental sync completed for %s: %d new mails", email, synced_count)
-            return synced_count
-        finally:
+        for folder in folders:
             try:
-                conn.close()
-            except Exception:
-                pass
+                if full:
+                    count = IMAPMailService._sync_single_folder(email, password, folder, user=user)
+                else:
+                    last_mail = (
+                        SyncedMail.objects.filter(user_account=account, folder=folder)
+                        .order_by("-imap_uid")
+                        .first()
+                    )
+                    since_uid = last_mail.imap_uid if last_mail else None
+                    count = IMAPMailService._sync_single_folder(email, password, folder, since_uid=since_uid, user=user)
+                total_synced += count
+                logger.info("Sync folder '%s' for %s: %d new mails (full=%s)", folder, email, count, full)
+            except Exception as e:
+                logger.warning("Failed to sync folder '%s' for %s: %s", folder, email, str(e))
+                continue
+
+        # 更新账号状态
+        account, _ = UserMailAccount.objects.get_or_create(email=email, defaults={"user": user} if user else {})
+        account.is_first_synced = True
+        account.last_synced_at = datetime.now(timezone.utc)
+        account.save()
+
+        logger.info("Sync completed for %s: %d total new mails (full=%s)", email, total_synced, full)
+        return total_synced
+
+    # -------------------------------------------------------------------
+    # 通用邮件列表接口
+    # -------------------------------------------------------------------
 
     @staticmethod
-    def list_inbox(email: str, password: str, page: int = 1, page_size: int = 20) -> List[MailMessage]:
+    def list_mails(email: str, password: str, folder: str, page: int = 1, page_size: int = 20, user=None) -> List[MailMessage]:
         """
-        获取收件箱邮件列表。
-        优先从数据库读取；如果数据库为空，则回退到直接 IMAP 读取。
+        获取指定文件夹的邮件列表（通用接口，替代 list_inbox）。
+        优先从数据库读取；如果数据库为空且是 INBOX，则回退到直接 IMAP 读取。
+        每次访问自动触发增量同步。
         """
-        # 优先从本地数据库读取
         account = UserMailAccount.objects.filter(email=email).first()
+
+        # 自动触发同步
+        if not account or not account.is_first_synced:
+            IMAPMailService.sync_all(email, password, full=True, user=user)
+            account = UserMailAccount.objects.filter(email=email).first()
+        else:
+            # 增量同步（静默执行，失败不影响列表读取）
+            try:
+                IMAPMailService.sync_all(email, password, full=False, user=user)
+            except Exception as e:
+                logger.warning("Incremental sync failed for %s: %s", email, str(e))
+
         if account:
-            # 如果还没有完成首次同步，执行全量同步
-            if not account.is_first_synced:
-                IMAPMailService.full_sync(email, password)
-
             synced_mails = (
-                SyncedMail.objects.filter(user_account=account, folder="INBOX", is_deleted=False)
+                SyncedMail.objects.filter(user_account=account, folder=folder, is_deleted=False)
                 .order_by("-date")
-                .prefetch_related("user_account")
             )
-            total = synced_mails.count()
 
             start = (page - 1) * page_size
             end = start + page_size
             paginated = synced_mails[start:end]
 
+            from django.utils import timezone as dj_tz
             return [
                 MailMessage(
                     id=str(mail.id),
                     subject=mail.subject,
                     sender=mail.sender,
-                    date=mail.date.isoformat() if mail.date else "",
+                    date=mail.date.isoformat() if mail.date else dj_tz.now().isoformat(),
                     preview=mail.body_preview,
                     is_read=mail.is_read,
                 )
                 for mail in paginated
             ]
 
-        # fallback：直接从 IMAP 读取（兼容旧逻辑或首次访问）
-        logger.warning("No local cache for %s, falling back to direct IMAP read.", email)
-        return IMAPMailService._list_inbox_from_imap(email, password, page, page_size)
+        # fallback：直接从 IMAP 读取（仅 INBOX）
+        if folder == "INBOX":
+            logger.warning("No local cache for %s, falling back to direct IMAP read.", email)
+            return IMAPMailService._list_from_imap(email, password, folder, page, page_size)
+
+        return []
 
     @staticmethod
-    def _list_inbox_from_imap(email: str, password: str, page: int = 1, page_size: int = 20) -> List[MailMessage]:
-        """直接从 IMAP 读取收件箱（fallback）"""
+    def _list_from_imap(email: str, password: str, folder: str, page: int = 1, page_size: int = 20) -> List[MailMessage]:
+        """直接从 IMAP 读取邮件（fallback，仅用于 INBOX）"""
         conn = IMAPConnectionPool.get_connection(email, password)
         try:
-            conn.select("INBOX")
+            conn.select(folder)
 
             _, data = conn.search(None, "ALL")
             message_ids = data[0].split()
@@ -500,7 +710,6 @@ class IMAPMailService:
                     sender = msg.get("From", "Unknown")
                     date = msg.get("Date", "")
 
-                    # 取正文前 100 字作为 preview
                     body = ""
                     if msg.is_multipart():
                         for part in msg.walk():
@@ -513,11 +722,9 @@ class IMAPMailService:
 
                     preview = body.replace("\n", " ").replace("\r", " ")[:100]
 
-                    # 此处 is_read 使用 IMAP 的 `Seen` flag 判定
                     _, flag_data = conn.fetch(msg_id, "(FLAGS)")
                     is_read = b"\\Seen" in flag_data[0]
 
-                    # msg_id 可能是 bytes 或 str
                     msg_id_str = msg_id.decode("utf-8") if isinstance(msg_id, bytes) else str(msg_id)
 
                     messages.append(

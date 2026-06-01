@@ -41,7 +41,7 @@ INSTALLED_APPS = [
     "corsheaders",
     # Local apps
     "apps.accounts",
-    "apps.mail_service",
+    "apps.mail",
     "apps.oauth2",
 ]
 
@@ -90,6 +90,12 @@ DATABASES = {
         "PORT": config.database.port,
     }
 }
+
+# ---------------------------------------------------------------------------
+# Auth User Model
+# ---------------------------------------------------------------------------
+
+AUTH_USER_MODEL = "accounts.User"
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [

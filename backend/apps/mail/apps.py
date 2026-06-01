@@ -1,6 +1,6 @@
 from django.apps import AppConfig
 
 
-class MailServiceConfig(AppConfig):
+class MailConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
-    name = "apps.mail_service"
+    name = "apps.mail"
