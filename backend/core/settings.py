@@ -120,9 +120,22 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # ---------------------------------------------------------------------------
 # CORS (来自 .env)
+# 注意：第三方项目如需调用本项目的 OAuth2 接口（如 /oauth/userinfo），
+# 必须将第三方项目的域名加入 CORS_ALLOWED_ORIGINS（逗号分隔）。
 # ---------------------------------------------------------------------------
 
 CORS_ALLOWED_ORIGINS = os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = [
+    "accept",
+    "accept-encoding",
+    "authorization",
+    "content-type",
+    "origin",
+    "user-agent",
+    "x-csrftoken",
+    "x-requested-with",
+]
 
 # ---------------------------------------------------------------------------
 # Mail Domains (来自 YAML)

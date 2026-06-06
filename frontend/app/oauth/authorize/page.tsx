@@ -17,13 +17,25 @@ function AuthorizeContent() {
   const redirectUri = searchParams.get("redirect_uri");
   const scope = searchParams.get("scope") || "profile";
   const state = searchParams.get("state");
+  const responseType = searchParams.get("response_type") || "code";
 
   const [client, setClient] = useState<OAuthClientInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [userEmail, setUserEmail] = useState<string>("");
 
   useEffect(() => {
+    const token = localStorage.getItem("access_token");
+    if (!token) {
+      const currentUrl = window.location.href;
+      window.location.href = `/auth/login?return_to=${encodeURIComponent(currentUrl)}`;
+      return;
+    }
+
+    const email = localStorage.getItem("user_email") || "";
+    setUserEmail(email);
+
     if (!clientId) {
       setError("缺少必要的 client_id 参数");
       setLoading(false);
@@ -62,9 +74,14 @@ function AuthorizeContent() {
     setProcessing(true);
     try {
       const oauthBase = process.env.NEXT_PUBLIC_OAUTH_BASE_URL || "http://localhost:8000/oauth";
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const accessToken = localStorage.getItem("access_token");
+      if (accessToken) {
+        headers["Authorization"] = `Bearer ${accessToken}`;
+      }
       const response = await fetch(`${oauthBase}/authorize`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           client_id: clientId,
           redirect_uri: redirectUri,
@@ -81,6 +98,8 @@ function AuthorizeContent() {
       });
 
       if (response.redirect_url) {
+        if (clientId) sessionStorage.setItem("oauth_client_id", clientId);
+        if (redirectUri) sessionStorage.setItem("oauth_redirect_uri", redirectUri);
         window.location.href = response.redirect_url;
       } else {
         setError("授权流程发生错误");
@@ -168,10 +187,10 @@ function AuthorizeContent() {
 
           <div className="flex items-center space-x-3 mb-6 p-3 bg-surface-50 rounded-xl">
             <div className="h-10 w-10 rounded-full bg-brand-600 flex items-center justify-center text-white font-medium text-sm">
-              U
+              {userEmail ? userEmail.charAt(0).toUpperCase() : "U"}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-surface-900 truncate">user@example.com</p>
+              <p className="text-sm font-medium text-surface-900 truncate">{userEmail || "未登录"}</p>
               <p className="text-xs text-surface-500">登录账号</p>
             </div>
           </div>

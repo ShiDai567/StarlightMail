@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { Mail, AlertCircle, Loader2 } from "lucide-react";
 
@@ -9,7 +10,9 @@ interface DomainItem {
   value: string;
 }
 
-export default function LoginPage() {
+function LoginForm() {
+  const searchParams = useSearchParams();
+  const returnTo = searchParams.get("return_to");
   const [email, setEmail] = useState("");
   const [domain, setDomain] = useState("");
   const [password, setPassword] = useState("");
@@ -55,7 +58,11 @@ export default function LoginPage() {
         localStorage.setItem("access_token", data.access_token);
         localStorage.setItem("refresh_token", data.refresh_token || "");
         localStorage.setItem("user_email", data.email || fullEmail);
-        window.location.href = "/webmail/inbox";
+        if (returnTo) {
+          window.location.href = returnTo;
+        } else {
+          window.location.href = "/webmail/inbox";
+        }
       } else {
         setError("登录响应异常，请稍后重试");
       }
@@ -179,5 +186,19 @@ export default function LoginPage() {
         </p>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center">
+          <Loader2 className="w-8 h-8 text-brand-600 animate-spin" />
+        </div>
+      }
+    >
+      <LoginForm />
+    </Suspense>
   );
 }

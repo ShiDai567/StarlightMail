@@ -31,6 +31,9 @@ class OAuth2Authentication(BaseAuthentication):
         except OAuth2AccessToken.DoesNotExist:
             raise AuthenticationFailed("Invalid or expired token.")
 
+        if token_obj.revoked_at is not None:
+            raise AuthenticationFailed("Token has been revoked.")
+
         if timezone.now() > token_obj.expires_at:
             token_obj.delete()
             raise AuthenticationFailed("Token has expired.")

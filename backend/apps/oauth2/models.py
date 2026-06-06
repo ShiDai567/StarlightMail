@@ -12,6 +12,7 @@ OAuth2 Provider 数据模型
 
 import hashlib
 import uuid
+from typing import Any, Dict, Optional
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
@@ -29,6 +30,135 @@ def generate_token() -> str:
 def generate_client_id() -> str:
     """生成 32 字符的客户端 ID"""
     return hashlib.sha256(uuid.uuid4().bytes).hexdigest()[:32]
+
+
+def resolve_nested_path(data: Any, path: str, default: Any = None) -> Any:
+    """
+    解析嵌套路径，支持点号分隔的路径（如 'ocs.data.id'）。
+    
+    示例：
+        data = {"ocs": {"data": {"id": 123, "name": "test"}}}
+        resolve_nested_path(data, "ocs.data.id") -> 123
+        resolve_nested_path(data, "ocs.data.name") -> "test"
+        resolve_nested_path(data, "ocs.missing", "default") -> "default"
+    
+    Args:
+        data: 要解析的数据（字典或列表）
+        path: 点号分隔的路径
+        default: 路径不存在时的默认值
+    
+    Returns:
+        路径对应的值，或默认值
+    """
+    if not path:
+        return data
+    
+    parts = path.split(".")
+    current = data
+    
+    for part in parts:
+        if isinstance(current, dict):
+            if part not in current:
+                return default
+            current = current[part]
+        elif isinstance(current, (list, tuple)):
+            try:
+                index = int(part)
+                current = current[index]
+            except (ValueError, IndexError):
+                return default
+        else:
+            return default
+    
+    return current
+
+
+def apply_field_mapping(
+    user_info: Dict[str, Any],
+    user,
+    field_mapping: Dict[str, str],
+    scope: str = "",
+) -> Dict[str, Any]:
+    """
+    根据字段映射配置，将用户信息响应中的字段映射到本地用户属性。
+    
+    字段映射格式：
+        {
+            "output_key": "local_field"           # 简单映射
+            "output_key": "ocs.data.id"           # 嵌套路径映射
+            "output_key": {"field": "email"}      # 显式指定本地字段
+        }
+    
+    支持的本地字段：
+        - id: 用户 ID
+        - email: 邮箱地址
+        - username: 用户名
+        - display_name: 显示名称
+        - avatar_url: 头像地址
+    
+    示例：
+        field_mapping = {
+            "sub": "id",
+            "email": "email",
+            "name": "display_name",
+            "avatar": "avatar_url",
+            "remote_id": "ocs.data.id"
+        }
+    
+    Args:
+        user_info: 原始用户信息（来自 OAuth2 响应）
+        user: 本地用户对象
+        field_mapping: 字段映射配置
+        scope: 请求的 scope（用于过滤）
+    
+    Returns:
+        映射后的用户信息字典
+    """
+    # 定义可用的本地用户字段
+    user_fields = {
+        "id": str(user.id) if user else None,
+        "email": user.email if user else None,
+        "username": user.username if user else None,
+        "display_name": user.display_name or user.username if user else None,
+        "avatar_url": user.avatar_url if user else None,
+    }
+    
+    result = {}
+    
+    for output_key, mapping_config in field_mapping.items():
+        # 支持 scope 过滤（可选）
+        # 如果配置了 scope 前缀，检查是否匹配
+        required_scope = None
+        if isinstance(mapping_config, dict) and "scope" in mapping_config:
+            required_scope = mapping_config["scope"]
+            mapping_config = mapping_config.get("field", "")
+        
+        if required_scope and required_scope not in scope:
+            continue
+        
+        # 解析映射配置
+        if isinstance(mapping_config, str):
+            # 简单字符串映射：可能是本地字段名或嵌套路径
+            if mapping_config in user_fields:
+                # 直接映射本地用户字段
+                result[output_key] = user_fields[mapping_config]
+            else:
+                # 尝试从原始响应中解析嵌套路径
+                result[output_key] = resolve_nested_path(user_info, mapping_config)
+        elif isinstance(mapping_config, dict):
+            # 复杂映射配置
+            local_field = mapping_config.get("field", "")
+            default_value = mapping_config.get("default")
+            
+            if local_field in user_fields:
+                result[output_key] = user_fields[local_field]
+            else:
+                result[output_key] = resolve_nested_path(user_info, local_field, default_value)
+        else:
+            # 其他情况，直接使用值
+            result[output_key] = mapping_config
+    
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -63,22 +193,35 @@ class OAuth2Application(models.Model):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="oauth2_apps",
+        related_name="oauth2_owned_apps",
         verbose_name="所属开发者",
     )
 
     # OAuth2 配置
-    redirect_uris = models.JSONField(
-        default=list, verbose_name="回调地址列表",
-        help_text='["https://example.com/callback"]',
+    redirect_uri = models.URLField(
+        max_length=512, 
+        default="http://localhost:3000/callback",
+        verbose_name="回调地址",
+        help_text="授权成功后的回调地址",
     )
     allowed_scopes = models.JSONField(
         default=list, verbose_name="允许的 Scope 列表",
-        help_text='["profile", "email", "read:mail"]',
+        help_text='["profile", "email", "mail:read"]',
     )
     is_confidential = models.BooleanField(
         default=True, verbose_name="是否机密客户端",
         help_text="机密客户端必须通过 client_secret 认证",
+    )
+    
+    # 字段映射配置
+    # 支持将用户信息响应中的字段映射到本地用户属性
+    # 支持嵌套路径（如 ocs.data.id）
+    # 示例：{"sub": "id", "email": "email", "remote_id": "ocs.data.id"}
+    field_mapping = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name="字段映射",
+        help_text="JSON 格式的字段映射配置，将用户信息响应字段映射到本地用户属性",
     )
 
     is_active = models.BooleanField(default=True, verbose_name="是否启用")
@@ -97,6 +240,75 @@ class OAuth2Application(models.Model):
         """校验客户端密钥（明文 vs bcrypt 哈希）"""
         from django.contrib.auth.hashers import check_password
         return check_password(secret, self.client_secret)
+
+
+# ---------------------------------------------------------------------------
+# OAuth2UserAuthorization — 用户授权记录
+# ---------------------------------------------------------------------------
+
+class OAuth2UserAuthorization(models.Model):
+    """
+    用户对第三方应用的授权记录。
+    记录用户已授权的应用、授权的 scope、以及授权状态。
+    """
+
+    id = models.BigAutoField(primary_key=True)
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="oauth2_authorizations",
+        db_index=True,
+        verbose_name="授权用户",
+    )
+    application = models.ForeignKey(
+        OAuth2Application,
+        on_delete=models.CASCADE,
+        related_name="user_authorizations",
+        db_index=True,
+        verbose_name="授权应用",
+    )
+
+    # 授权信息
+    granted_scopes = models.JSONField(
+        default=list, verbose_name="已授权的 Scope 列表",
+        help_text='["profile", "email"]',
+    )
+    is_active = models.BooleanField(default=True, verbose_name="授权是否有效")
+
+    # 时间戳
+    authorized_at = models.DateTimeField(auto_now_add=True, verbose_name="授权时间")
+    last_used_at = models.DateTimeField(
+        null=True, blank=True, verbose_name="最近使用时间",
+        help_text="该应用最近一次使用 access_token 的时间",
+    )
+    revoked_at = models.DateTimeField(
+        null=True, blank=True, verbose_name="撤销时间",
+        help_text="NULL 表示授权有效",
+    )
+
+    class Meta:
+        db_table = "oauth2_user_authorizations"
+        verbose_name = "用户授权记录"
+        verbose_name_plural = "用户授权记录"
+        unique_together = [("user", "application")]
+        indexes = [
+            models.Index(fields=["user", "is_active"]),
+        ]
+
+    def __str__(self):
+        return f"{self.user} → {self.application.name}"
+
+    @property
+    def is_valid(self):
+        """授权是否仍然有效"""
+        return self.is_active and self.revoked_at is None
+
+    def revoke(self):
+        """撤销授权"""
+        self.is_active = False
+        self.revoked_at = timezone.now()
+        self.save(update_fields=["is_active", "revoked_at"])
 
 
 # ---------------------------------------------------------------------------
@@ -131,6 +343,8 @@ class OAuth2AuthorizationCode(models.Model):
         on_delete=models.CASCADE,
         related_name="oauth2_auth_codes",
         db_index=True,
+        null=True,
+        blank=True,
         verbose_name="授权用户",
     )
 

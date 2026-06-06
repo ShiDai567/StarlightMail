@@ -89,6 +89,22 @@ def make_authorization_code() -> str:
 
 
 def verify_client(client_id: str, client_secret: Optional[str] = None) -> dict:
+    """验证客户端，支持从数据库和配置文件两种方式查询"""
+    # 首先从数据库查询
+    try:
+        from apps.oauth2.models import OAuth2Application
+        app = OAuth2Application.objects.get(client_id=client_id, is_active=True)
+        return {
+            "client_id": app.client_id,
+            "client_secret": app.client_secret,
+            "name": app.name,
+            "redirect_uris": [app.redirect_uri],
+            "scopes": app.allowed_scopes,
+        }
+    except OAuth2Application.DoesNotExist:
+        pass
+    
+    # 其次从配置文件查询
     client = REGISTERED_CLIENTS.get(client_id)
     if not client:
         raise ValueError("Invalid client_id")
@@ -114,11 +130,20 @@ class AuthorizeView(View):
         redirect_uri = request.GET.get("redirect_uri")
         scope = request.GET.get("scope", "profile")
         state = request.GET.get("state")
+        response_type = request.GET.get("response_type", "code")
+
+        if response_type != "code":
+            return JsonResponse({"error": "unsupported_response_type", "error_description": "Only response_type=code is supported"}, status=400)
 
         try:
             client = verify_client(client_id)
         except ValueError as e:
             return JsonResponse({"error": "invalid_client", "error_description": str(e)}, status=400)
+
+        # 校验 redirect_uri 是否匹配已注册的地址
+        registered_uris = client.get("redirect_uris", [])
+        if redirect_uri and registered_uris and redirect_uri not in registered_uris:
+            return JsonResponse({"error": "invalid_request", "error_description": "redirect_uri mismatch"}, status=400)
 
         return JsonResponse({
             "client_name": client["name"],
@@ -143,7 +168,7 @@ class AuthorizeView(View):
         approved = data.get("approved", False)
 
         try:
-            verify_client(client_id)
+            client = verify_client(client_id)
         except ValueError:
             return JsonResponse({"error": "invalid_client"}, status=400)
 
@@ -153,12 +178,29 @@ class AuthorizeView(View):
                 error_redirect += f"&state={state}"
             return JsonResponse({"redirect_url": error_redirect})
 
+        # 从数据库获取应用对象
+        from apps.oauth2.models import OAuth2Application
+        try:
+            app = OAuth2Application.objects.get(client_id=client_id)
+        except OAuth2Application.DoesNotExist:
+            return JsonResponse({"error": "invalid_client"}, status=400)
+
+        # 获取当前用户（必须已认证）
+        from apps.oauth2.user_views import get_authenticated_user
+        user = get_authenticated_user(request)
+
+        if user is None:
+            return JsonResponse({
+                "error": "invalid_request",
+                "error_description": "User must be authenticated to authorize",
+            }, status=401)
+
         # 生成授权码并存储到数据库
         code = make_authorization_code()
         OAuth2AuthorizationCode.objects.create(
             code=code,
-            client_id=client_id,
-            user_id=request.user.id if request.user.is_authenticated else None,
+            application=app,
+            user=user,
             redirect_uri=redirect_uri,
             scope=scope,
             expires_at=timezone.now() + datetime.timedelta(minutes=10),
@@ -197,13 +239,20 @@ class TokenView(View):
         except ValueError:
             return JsonResponse({"error": "invalid_client"}, status=401)
 
+        # 从数据库获取应用对象
+        from apps.oauth2.models import OAuth2Application
+        try:
+            app = OAuth2Application.objects.get(client_id=client_id)
+        except OAuth2Application.DoesNotExist:
+            return JsonResponse({"error": "invalid_client"}, status=400)
+
         # Authorization Code 模式
         if grant_type == "authorization_code":
             code = data.get("code")
             redirect_uri = data.get("redirect_uri")
 
             try:
-                auth_code = OAuth2AuthorizationCode.objects.get(code=code)
+                auth_code = OAuth2AuthorizationCode.objects.get(code=code, application=app)
             except OAuth2AuthorizationCode.DoesNotExist:
                 return JsonResponse({"error": "invalid_grant"}, status=400)
 
@@ -219,19 +268,21 @@ class TokenView(View):
             # 存储到数据库
             OAuth2AccessToken.objects.create(
                 token=access_token,
-                client_id=client_id,
-                user_id=auth_code.user_id,
+                application=app,
+                user=auth_code.user,
                 scope=auth_code.scope,
                 expires_at=timezone.now() + datetime.timedelta(seconds=_ACCESS_TOKEN_EXPIRE_SECONDS),
             )
 
             OAuth2RefreshToken.objects.create(
                 token=refresh_token,
-                client_id=client_id,
-                user_id=auth_code.user_id,
+                application=app,
+                user=auth_code.user,
                 scope=auth_code.scope,
                 expires_at=timezone.now() + datetime.timedelta(seconds=_REFRESH_TOKEN_EXPIRE_SECONDS),
             )
+
+            auth_code_scope = auth_code.scope
 
             # 删除已使用的授权码（一次性使用）
             auth_code.delete()
@@ -241,7 +292,7 @@ class TokenView(View):
                 "token_type": "Bearer",
                 "expires_in": _ACCESS_TOKEN_EXPIRE_SECONDS,
                 "refresh_token": refresh_token,
-                "scope": auth_code.scope,
+                "scope": auth_code_scope,
             })
 
         # Refresh Token 模式
@@ -249,9 +300,12 @@ class TokenView(View):
             old_refresh = data.get("refresh_token")
 
             try:
-                token_data = OAuth2RefreshToken.objects.get(token=old_refresh)
+                token_data = OAuth2RefreshToken.objects.get(token=old_refresh, application=app)
             except OAuth2RefreshToken.DoesNotExist:
-                return JsonResponse({"error": "invalid_grant"}, status=400)
+                return JsonResponse({"error": "invalid_grant", "error_description": "Refresh token not found"}, status=400)
+
+            if token_data.revoked_at is not None:
+                return JsonResponse({"error": "invalid_grant", "error_description": "Refresh token has been revoked"}, status=400)
 
             if timezone.now() > token_data.expires_at:
                 return JsonResponse({"error": "invalid_grant", "error_description": "Refresh token expired"}, status=400)
@@ -261,16 +315,16 @@ class TokenView(View):
 
             OAuth2AccessToken.objects.create(
                 token=new_access,
-                client_id=client_id,
-                user_id=token_data.user_id,
+                application=app,
+                user=token_data.user,
                 scope=token_data.scope,
                 expires_at=timezone.now() + datetime.timedelta(seconds=_ACCESS_TOKEN_EXPIRE_SECONDS),
             )
 
             OAuth2RefreshToken.objects.create(
                 token=new_refresh,
-                client_id=client_id,
-                user_id=token_data.user_id,
+                application=app,
+                user=token_data.user,
                 scope=token_data.scope,
                 expires_at=timezone.now() + datetime.timedelta(seconds=_REFRESH_TOKEN_EXPIRE_SECONDS),
             )
@@ -296,32 +350,70 @@ class UserInfoView(View):
     """
     返回当前授权用户的基本信息。
     需要在请求头中携带 Bearer Token。
+    支持应用级别的字段映射配置。
     """
 
     def get(self, request):
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):
-            return JsonResponse({"error": "invalid_token"}, status=401)
+            return JsonResponse({
+                "error": "invalid_token",
+                "error_description": "Missing or malformed Authorization header",
+            }, status=401)
 
         token = auth_header.split(" ")[1]
 
         try:
             token_obj = OAuth2AccessToken.objects.get(token=token)
         except OAuth2AccessToken.DoesNotExist:
-            return JsonResponse({"error": "invalid_token"}, status=401)
+            return JsonResponse({
+                "error": "invalid_token",
+                "error_description": "The access token is invalid or does not exist",
+            }, status=401)
+
+        if token_obj.revoked_at is not None:
+            return JsonResponse({
+                "error": "invalid_token",
+                "error_description": "The access token has been revoked",
+            }, status=401)
 
         if timezone.now() > token_obj.expires_at:
-            return JsonResponse({"error": "token_expired"}, status=401)
+            return JsonResponse({
+                "error": "invalid_token",
+                "error_description": "The access token has expired",
+            }, status=401)
 
         # 从数据库查询用户信息
         from apps.accounts.models import User
         try:
             user = User.objects.get(id=token_obj.user_id)
-            return JsonResponse({
-                "sub": str(user.id),
-                "name": user.display_name or user.username,
-                "email": user.email,
-                "scope": token_obj.scope,
-            })
         except User.DoesNotExist:
-            return JsonResponse({"error": "user_not_found"}, status=404)
+            return JsonResponse({
+                "error": "invalid_token",
+                "error_description": "The token owner no longer exists",
+            }, status=401)
+
+        # 获取应用的字段映射配置
+        field_mapping = token_obj.application.field_mapping or {}
+
+        # 如果没有配置字段映射，使用默认映射
+        if not field_mapping:
+            field_mapping = {
+                "sub": "id",
+                "name": "display_name",
+                "email": "email",
+            }
+
+        # 应用字段映射
+        from apps.oauth2.models import apply_field_mapping
+        user_info = apply_field_mapping(
+            user_info={},  # 原始响应为空，因为我们是从本地用户映射
+            user=user,
+            field_mapping=field_mapping,
+            scope=token_obj.scope,
+        )
+
+        # 添加 scope 信息
+        user_info["scope"] = token_obj.scope
+
+        return JsonResponse(user_info)
