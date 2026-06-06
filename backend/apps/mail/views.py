@@ -217,6 +217,100 @@ def _mail_to_dict_from_msg(msg):
 
 
 @method_decorator(csrf_exempt, name="dispatch")
+class DraftsView(View):
+    """
+    GET /api/v1/mail/drafts
+    获取草稿箱邮件列表。
+    自动探测 Drafts 文件夹的真实名称，兼容各种邮件服务商。
+    """
+
+    def get(self, request):
+        user, email, password, session = get_auth_user_session(request)
+        if not email:
+            return JsonResponse({"error": "unauthorized"}, status=401)
+
+        page = int(request.GET.get("page", 1))
+        page_size = int(request.GET.get("page_size", 20))
+
+        conn = None
+        try:
+            cfg = get_mail_config(email)
+            if cfg.imap_use_ssl:
+                conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
+            else:
+                conn = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
+            status, _ = conn.login(email, password)
+
+            if status == "OK":
+                drafts_folder = IMAPMailService.detect_drafts_folder(conn)
+            else:
+                drafts_folder = "Drafts"
+        except Exception:
+            drafts_folder = "Drafts"
+        finally:
+            if conn:
+                try:
+                    conn.logout()
+                except Exception:
+                    pass
+
+        try:
+            messages = IMAPMailService.list_mails(email, password, folder=drafts_folder, page=page, page_size=page_size, user=user)
+        except Exception as e:
+            return JsonResponse({"error": "imap_error", "message": str(e)}, status=500)
+
+        results = [_mail_to_dict_from_msg(msg) for msg in messages]
+        return JsonResponse({"results": results})
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class JunkMailView(View):
+    """
+    GET /api/v1/mail/junk
+    获取垃圾邮件列表。
+    自动探测 Junk/Spam 文件夹的真实名称，兼容各种邮件服务商。
+    """
+
+    def get(self, request):
+        user, email, password, session = get_auth_user_session(request)
+        if not email:
+            return JsonResponse({"error": "unauthorized"}, status=401)
+
+        page = int(request.GET.get("page", 1))
+        page_size = int(request.GET.get("page_size", 20))
+
+        conn = None
+        try:
+            cfg = get_mail_config(email)
+            if cfg.imap_use_ssl:
+                conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
+            else:
+                conn = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
+            status, _ = conn.login(email, password)
+
+            if status == "OK":
+                junk_folder = IMAPMailService.detect_junk_folder(conn)
+            else:
+                junk_folder = "Junk"
+        except Exception:
+            junk_folder = "Junk"
+        finally:
+            if conn:
+                try:
+                    conn.logout()
+                except Exception:
+                    pass
+
+        try:
+            messages = IMAPMailService.list_mails(email, password, folder=junk_folder, page=page, page_size=page_size, user=user)
+        except Exception as e:
+            return JsonResponse({"error": "imap_error", "message": str(e)}, status=500)
+
+        results = [_mail_to_dict_from_msg(msg) for msg in messages]
+        return JsonResponse({"results": results})
+
+
+@method_decorator(csrf_exempt, name="dispatch")
 class SendMailView(View):
     """
     POST /api/v1/mail/send

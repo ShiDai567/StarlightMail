@@ -17,6 +17,8 @@ import {
   CheckCircle2,
   Loader2,
   Paperclip,
+  FileEdit,
+  ShieldAlert,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { ConfirmDialog } from "@/components/ui";
@@ -69,6 +71,8 @@ export default function WebmailLayout({
   const navItems = [
     { href: "/webmail/inbox", label: "收件箱", icon: Inbox },
     { href: "/webmail/sent", label: "已发送", icon: Send },
+    { href: "/webmail/drafts", label: "草稿箱", icon: FileEdit },
+    { href: "/webmail/junk", label: "垃圾邮件", icon: ShieldAlert },
   ];
 
   const isActive = (href: string) => {

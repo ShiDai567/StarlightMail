@@ -275,6 +275,27 @@ class IMAPMailService:
         "INBOX.Sent Messages",
     ]
 
+    # 常见 Drafts 文件夹候选名（按优先级排列）
+    DRAFTS_FOLDER_CANDIDATES = [
+        "Drafts",
+        "Draft",
+        "Draft Messages",
+        "[Gmail]/Drafts",
+        "INBOX.Drafts",
+        "INBOX.Draft",
+    ]
+
+    # 常见 Junk/Spam 文件夹候选名（按优先级排列）
+    JUNK_FOLDER_CANDIDATES = [
+        "Junk",
+        "Spam",
+        "Junk E-mail",
+        "Bulk Mail",
+        "[Gmail]/Spam",
+        "INBOX.Junk",
+        "INBOX.Spam",
+    ]
+
     # 需要同步的核心文件夹
     CORE_FOLDERS = ["INBOX"]
 
@@ -343,6 +364,40 @@ class IMAPMailService:
 
         logger.warning("No Sent folder detected via SELECT probe, falling back to 'Sent'")
         return "Sent"
+
+    @staticmethod
+    def detect_drafts_folder(conn: imaplib.IMAP4) -> str:
+        """
+        通过 SELECT 试探检测 Drafts 文件夹的真实名称。
+        逐个尝试候选名称，第一个 SELECT 成功的即为真实文件夹名。
+        """
+        for candidate in IMAPMailService.DRAFTS_FOLDER_CANDIDATES:
+            try:
+                if IMAPMailService._test_folder_safe(conn, candidate):
+                    logger.info("Detected Drafts folder: %s", candidate)
+                    return candidate
+            except Exception:
+                continue
+
+        logger.warning("No Drafts folder detected via SELECT probe, falling back to 'Drafts'")
+        return "Drafts"
+
+    @staticmethod
+    def detect_junk_folder(conn: imaplib.IMAP4) -> str:
+        """
+        通过 SELECT 试探检测 Junk/Spam 文件夹的真实名称。
+        逐个尝试候选名称，第一个 SELECT 成功的即为真实文件夹名。
+        """
+        for candidate in IMAPMailService.JUNK_FOLDER_CANDIDATES:
+            try:
+                if IMAPMailService._test_folder_safe(conn, candidate):
+                    logger.info("Detected Junk folder: %s", candidate)
+                    return candidate
+            except Exception:
+                continue
+
+        logger.warning("No Junk folder detected via SELECT probe, falling back to 'Junk'")
+        return "Junk"
 
     @staticmethod
     def _append_to_sent(email: str, password: str, msg) -> bool:
@@ -537,12 +592,12 @@ class IMAPMailService:
     @staticmethod
     def _get_sync_folders(email: str, password: str) -> List[str]:
         """
-        获取需要同步的文件夹列表：INBOX + 检测到的 Sent 文件夹。
+        获取需要同步的文件夹列表：INBOX + 检测到的 Sent / Drafts / Junk 文件夹。
         使用独立连接做 SELECT 探测，避免污染连接池状态。
         """
         folders = list(IMAPMailService.CORE_FOLDERS)
 
-        # 用独立连接探测 Sent 文件夹
+        # 用独立连接探测各种文件夹
         cfg = get_mail_config(email)
         probe_conn = None
         try:
@@ -556,12 +611,20 @@ class IMAPMailService:
                 sent_folder = IMAPMailService.detect_sent_folder(probe_conn)
                 if sent_folder not in folders:
                     folders.append(sent_folder)
+
+                drafts_folder = IMAPMailService.detect_drafts_folder(probe_conn)
+                if drafts_folder not in folders:
+                    folders.append(drafts_folder)
+
+                junk_folder = IMAPMailService.detect_junk_folder(probe_conn)
+                if junk_folder not in folders:
+                    folders.append(junk_folder)
             else:
                 logger.warning("IMAP login failed during folder detection for %s", email)
-                folders.append("Sent")
+                folders.extend(["Sent", "Drafts", "Junk"])
         except Exception as e:
-            logger.warning("Failed to detect sent folder for %s: %s", email, str(e))
-            folders.append("Sent")
+            logger.warning("Failed to detect folders for %s: %s", email, str(e))
+            folders.extend(["Sent", "Drafts", "Junk"])
         finally:
             if probe_conn:
                 try:
