@@ -181,7 +181,7 @@ class UserAppDetailView(View):
 
         try:
             app = OAuth2Application.objects.get(id=app_id, owner=user)
-        except OAuth2Application.DoesNotExist:
+        except (OAuth2Application.DoesNotExist, ValueError):
             return JsonResponse({"error": "not_found"}, status=404)
 
         auth_record = OAuth2UserAuthorization.objects.filter(
@@ -209,7 +209,7 @@ class UserAppDetailView(View):
 
         try:
             app = OAuth2Application.objects.get(id=app_id, owner=user)
-        except OAuth2Application.DoesNotExist:
+        except (OAuth2Application.DoesNotExist, ValueError):
             return JsonResponse({"error": "not_found"}, status=404)
 
         try:
@@ -260,7 +260,7 @@ class UserAppDetailView(View):
 
         try:
             app = OAuth2Application.objects.get(id=app_id, owner=user)
-        except OAuth2Application.DoesNotExist:
+        except (OAuth2Application.DoesNotExist, ValueError):
             return JsonResponse({"error": "not_found"}, status=404)
 
         # 删除关联的授权记录
@@ -292,7 +292,7 @@ class UserAppRefreshSecretView(View):
 
         try:
             app = OAuth2Application.objects.get(id=app_id, owner=user)
-        except OAuth2Application.DoesNotExist:
+        except (OAuth2Application.DoesNotExist, ValueError):
             return JsonResponse({"error": "not_found"}, status=404)
 
         # 生成新的 client_secret
@@ -361,7 +361,7 @@ class UserRevokeAuthorizationView(View):
 
         try:
             auth = OAuth2UserAuthorization.objects.get(id=auth_id, user=user)
-        except OAuth2UserAuthorization.DoesNotExist:
+        except (OAuth2UserAuthorization.DoesNotExist, ValueError):
             return JsonResponse({"error": "not_found"}, status=404)
 
         auth.revoke()

@@ -33,10 +33,13 @@ def get_auth_user_session(request):
     if not auth_header.startswith("Bearer "):
         return None, None, None, None
 
-    token = auth_header.split(" ", 1)[1]
+    token = auth_header.split(" ", 1)[1].strip()
+    if not token:
+        return None, None, None, None
+
     try:
         session = UserSession.objects.select_related("user").get(id=token)
-    except UserSession.DoesNotExist:
+    except (UserSession.DoesNotExist, Exception):
         return None, None, None, None
 
     if session.is_expired:
@@ -53,9 +56,9 @@ def _detect_sent_folder(email: str, password: str) -> str:
     避免在多个视图中重复检测逻辑。
     """
     sent_folder = "Sent"
+    probe_conn = None
     try:
         cfg = get_mail_config(email)
-        probe_conn = None
         if cfg.imap_use_ssl:
             probe_conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
         else:
@@ -118,8 +121,11 @@ class InboxView(View):
         if not email:
             return JsonResponse({"error": "unauthorized"}, status=401)
 
-        page = int(request.GET.get("page", 1))
-        page_size = int(request.GET.get("page_size", 20))
+        try:
+            page = int(request.GET.get("page", 1))
+            page_size = int(request.GET.get("page_size", 20))
+        except (ValueError, TypeError):
+            return JsonResponse({"error": "invalid_parameter", "message": "page and page_size must be integers"}, status=400)
 
         try:
             messages = IMAPMailService.list_mails(email, password, folder="INBOX", page=page, page_size=page_size, user=user)
