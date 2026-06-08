@@ -1,0 +1,97 @@
+import Link from "next/link"
+import type { ReactNode } from "react"
+
+type Variant = "primary" | "inverted" | "ghost"
+type Size = "sm" | "md" | "lg"
+
+const sizeClass: Record<Size, string> = {
+  sm: "h-9 px-4 text-[12.5px]",
+  md: "h-11 px-6 text-[12.5px]",
+  lg: "h-12 px-7 text-[13px]",
+}
+
+const variantClass: Record<Variant, { base: string; hover: string }> = {
+  primary: {
+    base: "bg-bone text-void border border-transparent",
+    hover: "bg-starlight",
+  },
+  inverted: {
+    base: "bg-starlight text-void border border-starlight",
+    hover: "bg-bone",
+  },
+  ghost: {
+    base: "bg-white/[0.02] text-bone/70 border border-white/[0.1] hover:border-starlight/30",
+    hover: "",
+  },
+}
+
+interface ButtonProps {
+  variant?: Variant
+  size?: Size
+  leading?: ReactNode
+  trailing?: ReactNode
+  children?: ReactNode
+  className?: string
+  href?: string
+  onClick?: () => void
+  type?: "button" | "submit"
+  ariaLabel?: string
+}
+
+export function Button({
+  variant = "primary",
+  size = "md",
+  leading,
+  trailing,
+  children,
+  className = "",
+  href,
+  onClick,
+  type = "button",
+  ariaLabel,
+}: ButtonProps) {
+  const v = variantClass[variant]
+  const cls = `group relative inline-flex items-center justify-center gap-2.5 rounded-full font-medium tracking-wide overflow-hidden transition-all duration-500 hover:scale-[1.02] active:scale-[0.98] ${sizeClass[size]} ${v.base} ${className}`
+
+  const inner = (
+    <>
+      {leading !== undefined && (
+        <span className="relative z-10 inline-flex flex-shrink-0">
+          {leading}
+        </span>
+      )}
+      {children !== undefined && (
+        <span className="relative z-10">{children}</span>
+      )}
+      {trailing !== undefined && (
+        <span className="relative z-10 inline-flex flex-shrink-0 transition-transform duration-500 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
+          {trailing}
+        </span>
+      )}
+      {v.hover && (
+        <span
+          aria-hidden
+          className={`absolute inset-0 ${v.hover} translate-y-full group-hover:translate-y-0 transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]`}
+        />
+      )}
+    </>
+  )
+
+  if (href !== undefined) {
+    return (
+      <Link href={href} className={cls} aria-label={ariaLabel}>
+        {inner}
+      </Link>
+    )
+  }
+  return (
+    <button
+      type={type}
+      onClick={onClick}
+      className={cls}
+      aria-label={ariaLabel}
+    >
+      {inner}
+    </button>
+  )
+}

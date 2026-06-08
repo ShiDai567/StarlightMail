@@ -1,0 +1,308 @@
+"use client"
+
+import { motion } from "motion/react"
+import {
+  Star,
+  PaperPlaneTilt,
+  ArrowBendUpLeft,
+  ArrowBendDownRight,
+  Archive,
+  Trash,
+  Printer,
+  Paperclip,
+  DownloadSimple,
+  ArrowLeft,
+} from "@phosphor-icons/react"
+import type { Email } from "../data"
+import { labels } from "../data"
+
+interface Props {
+  email: Email
+  onStar: (id: string) => void
+  onBack?: () => void
+}
+
+export function MailViewer({ email, onStar, onBack }: Props) {
+  return (
+    <div className="px-5 md:px-12 lg:px-16 py-6 md:py-12 max-w-[820px] mx-auto">
+      {/* Top toolbar */}
+      <div className="flex items-center justify-between mb-6 md:mb-8">
+        <div className="flex items-center gap-1">
+          {onBack && (
+            <button
+              onClick={onBack}
+              className="md:hidden w-9 h-9 rounded-full border border-transparent hover:border-white/[0.08] hover:bg-white/[0.02] text-bone/50 hover:text-bone flex items-center justify-center transition-all duration-500 mr-1"
+              aria-label="返回列表"
+            >
+              <ArrowLeft size={16} weight="light" />
+            </button>
+          )}
+          <ToolbarButton Icon={ArrowBendUpLeft} label="回复" />
+          <ToolbarButton Icon={ArrowBendDownRight} label="全部回复" />
+          <ToolbarButton Icon={PaperPlaneTilt} label="转发" />
+          <span className="hidden md:block w-px h-4 bg-white/10 mx-2" />
+          <ToolbarButton Icon={Archive} label="归档" />
+          <ToolbarButton Icon={Trash} label="删除" />
+          <ToolbarButton Icon={Printer} label="打印" />
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => onStar(email.id)}
+            className={`w-9 h-9 rounded-full border border-white/[0.06] bg-white/[0.02] flex items-center justify-center transition-all duration-500 hover:bg-white/[0.05] ${
+              email.starred
+                ? "text-starlight border-starlight/30"
+                : "text-bone/40 hover:text-bone"
+            }`}
+            aria-label="加星标"
+          >
+            <Star size={14} weight={email.starred ? "fill" : "light"} />
+          </button>
+        </div>
+      </div>
+
+      {/* Subject */}
+      <motion.h1
+        key={`s-${email.id}`}
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+        className="text-display text-[clamp(1.5rem,3.6vw,2.625rem)] leading-[1.15] tracking-[-0.025em] text-b UTC mb-6 md:mb-8"
+      >
+        {email.subject}
+      </motion.h1>
+
+      {/* Sender block */}
+      <div className="flex items-start gap-3 md:gap-4 mb-6 md:mb-8">
+        <div className="relative flex-shrink-0 w-10 h-10 md:w-12 md:h-12 rounded-full overflow-hidden border border-white/[0.08]">
+          <span
+            className="absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(135deg, #1a1428 0%, #0F0F22 50%, #0A0A1A 100%)",
+            }}
+          />
+          <span className="absolute inset-0 flex items-center justify-center text-display italic font-light text-bone text-[13px] md:text-[15px]">
+            {email.from.initials}
+          </span>
+        </div>
+
+        <div className="flex-1 min-w-0">
+          <div className="flex flex-col md:flex-row md:items-baseline justify-between gap-1 md:gap-3">
+            <div className="min-w-0">
+              <div className="text-display italic font-light text-bone text-[0.9375rem] md:text-[1.0625rem] leading-tight">
+                {email.from.name}
+              </div>
+              <div className="text-mono-cosmic text-bone/35 mt-0.5 text-[12px] md:text-[13px]">
+                {email.from.email}
+              </div>
+            </div>
+            <div className="text-mono-cosmic text-bone/35 text-right text-[12px] md:text-[13px]">
+              {email.date}
+            </div>
+          </div>
+          <div className="mt-2 text-[11px] md:text-[12.5px] text-bone/45">
+            收件人 <span className="text-bone/65">{email.to}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="editorial-divider mb-6 md:mb-8" />
+
+      {/* Body */}
+      <div className="space-y-4 md:space-y-5">
+        {email.body.map((p, i) => (
+          <p
+            key={i}
+            className="text-bone/80 text-[14px] md:text-[15px] leading-[1.7] md:leading-[1.78] font-light"
+          >
+            {p}
+          </p>
+        ))}
+      </div>
+
+      {/* Embedded card */}
+      {email.card === "sky-report" && <SkyReportCard />}
+      {email.card === "salon-invite" && <SalonInviteCard />}
+      {email.card === "expedition" && <ExpeditionCard />}
+
+      {/* Attachments */}
+      {email.attachments && email.attachments.length > 0 && (
+        <div className="mt-8 md:mt-10">
+          <div className="text-mono-cosmic text-bone/30 mb-4 flex items-center gap-2 text-[12px] md:text-[13px]">
+            <Paperclip size={11} weight="light" />
+            <span>{email.attachments.length} 个附件</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {email.attachments.map((a) => (
+              <div
+                key={a.name}
+                className="group glass rounded-xl p-4 flex items-center gap-3 hover:border-starlight/30 transition-colors duration-500"
+              >
+                <div className="w-10 h-10 rounded-lg border border-white/10 flex items-center justify-center text-bone/60 group-hover:text-starlight group-hover:border-starlight/30 transition-colors duration-500">
+                  <Paperclip size={15} weight="light" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] text-bone truncate">{a.name}</div>
+                  <div className="text-mono-cosmic text-bone/30 mt-0.5">{a.size}</div>
+                </div>
+                <DownloadSimple
+                  size={15}
+                  weight="light"
+                  className="text-bone/40 group-hover:text-starlight transition-colors duration-500"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Labels */}
+      {email.labels.length > 0 && (
+        <div className="mt-8 md:mt-10 pt-6 md:pt-8 border-t border-white/[0.06] flex items-center gap-2 flex-wrap">
+          <span className="text-mono-cosmic text-bone/30 mr-1">标签</span>
+          {email.labels.map((id) => (
+            <span
+              key={id}
+              className="inline-flex items-center gap-1.5 text-[11.5px] px-2.5 py-1 rounded-full border border-white/10 text-bone/70 bg-white/[0.02]"
+            >
+              <span className={`w-1 h-1 rounded-full ${labels[id].tone}`} />
+              {labels[id].name}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ToolbarButton({
+  Icon,
+  label,
+}: {
+  Icon: typeof Star
+  label: string
+}) {
+  return (
+    <button
+      aria-label={label}
+      className="w-9 h-9 rounded-full border border-transparent hover:border-white/[0.08] hover:bg-white/[0.02] text-bone/50 hover:text-bone flex items-center justify-center transition-all duration-500"
+    >
+      <Icon size={15} weight="light" />
+    </button>
+  )
+}
+
+function SkyReportCard() {
+  return (
+    <div className="mt-8 md:mt-10 glass rounded-2xl p-5 md:p-8 card-noise">
+      <div className="flex items-center justify-between mb-6">
+        <span className="text-mono-cosmic text-bone/40 text-[12px] md:text-[13px]">今夜 · 莫纳克亚</span>
+        <span className="text-mono-cosmic text-starlight/70 flex items-center gap-1.5 text-[12px] md:text-[13px]">
+          <span className="w-1.5 h-1.5 rounded-full bg-starlight animate-pulse" />
+          实时
+        </span>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div>
+          <div className="text-mono-cosmic text-bone/30 mb-1.5">月相</div>
+          <div className="text-display text-2xl text-bone italic font-light">
+            残月
+          </div>
+          <div className="text-[12px] text-bone/50 mt-1">照明率 14.2%</div>
+        </div>
+        <div className="md:col-span-2 grid grid-cols-2 gap-6">
+          <div>
+            <div className="text-mono-cosmic text-bone/30 mb-1.5">月落</div>
+            <div className="text-display text-xl text-bone">04:12</div>
+          </div>
+          <div>
+            <div className="text-mono-cosmic text-bone/30 mb-1.5">月升</div>
+            <div className="text-display text-xl text-bone">22:48</div>
+          </div>
+        </div>
+      </div>
+      <div className="editorial-divider my-6" />
+      <div>
+        <div className="text-mono-cosmic text-bone/30 mb-2">可见</div>
+        <div className="flex flex-wrap gap-1.5">
+          {["仙女座", "英仙座", "仙后座", "天琴座"].map((c) => (
+            <span
+              key={c}
+              className="text-[11px] px-2.5 py-1 rounded-full border border-white/10 text-bone/70 bg-white/[0.02]"
+            >
+              {c}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SalonInviteCard() {
+  return (
+    <div className="mt-8 md:mt-10 glass-strong rounded-2xl p-5 md:p-8 relative overflow-hidden">
+      <div
+        className="absolute inset-0 pointer-events-none opacity-50"
+        style={{
+          background:
+            "radial-gradient(ellipse 80% 60% at 0% 0%, rgba(184, 168, 217, 0.18) 0%, transparent 50%), radial-gradient(ellipse 60% 60% at 100% 100%, rgba(212, 182, 140, 0.12) 0%, transparent 50%)",
+        }}
+      />
+      <div className="relative">
+        <div className="text-mono-cosmic text-starlight/70 mb-3 text-[12px] md:text-[13px]">
+          会员之约 · 秋分
+        </div>
+        <h3 className="text-display text-[clamp(1.25rem,2.6vw,2rem)] leading-[1.15] text-bone italic font-light tracking-[-0.015em] mb-5">
+          余 88 席。
+        </h3>
+        <div className="flex flex-wrap gap-3">
+          <a
+            href="#"
+            className="group inline-flex items-center gap-2 h-10 px-5 rounded-full bg-bone text-void text-[12.5px] font-medium tracking-wide overflow-hidden transition-transform duration-500 hover:scale-[1.02] active:scale-[0.98]"
+          >
+            <span className="relative z-10">申请入会</span>
+            <span className="absolute inset-0 bg-starlight translate-y-full group-hover:translate-y-0 transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]" />
+          </a>
+          <a
+            href="#"
+            className="group inline-flex items-center gap-2 h-10 px-2 text-[12.5px] text-bone/60 hover:text-bone transition-colors duration-500"
+          >
+            <span>阅读招募章程</span>
+            <span className="w-6 h-px bg-bone/30 group-hover:w-10 group-hover:bg-starlight transition-all duration-500" />
+          </a>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ExpeditionCard() {
+  return (
+    <div className="mt-8 md:mt-10 glass rounded-2xl p-5 md:p-8">
+      <div className="text-mono-cosmic text-bone/30 mb-5 text-[12px] md:text-[13px]">行程 · v2</div>
+      <div className="space-y-4">
+        {[
+          { d: "01", t: "卡拉马 → 圣佩德罗", m: "抵达，整理器材" },
+          { d: "02", t: "ALMA 访客台地", m: "半晚观测，南天窗口" },
+          { d: "03", t: "月亮谷", m: "广域拍摄，黎明残月" },
+          { d: "04", t: "返程", m: "午餐，转运" },
+        ].map((row) => (
+          <div
+            key={row.d}
+            className="grid grid-cols-[auto_1fr_auto] items-center gap-3 md:gap-5 py-2 border-b border-white/[0.04] last:border-0"
+          >
+            <span className="text-mono-cosmic text-bone/30 text-[11px] md:text-[13px]">第 {row.d} 日</span>
+            <div>
+              <div className="text-display italic font-light text-bone text-[14px] md:text-[15px]">
+                {row.t}
+              </div>
+              <div className="text-[11px] md:text-[12px] text-bone/45 mt-0.5">{row.m}</div>
+            </div>
+            <span className="text-mono-cosmic text-bone/25">→</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

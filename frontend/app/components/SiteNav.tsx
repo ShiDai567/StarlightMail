@@ -1,0 +1,85 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import Link from "next/link"
+import { motion } from "motion/react"
+import { PenNib } from "@phosphor-icons/react"
+
+const links = [
+  { label: "特性", href: "#features" },
+  { label: "理念", href: "#manifesto" },
+  { label: "定价", href: "#pricing" },
+  { label: "视野", href: "#field" },
+]
+
+export function SiteNav() {
+  const [scrolled, setScrolled] = useState(false)
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24)
+    onScroll()
+    window.addEventListener("scroll", onScroll, { passive: true })
+    return () => window.removeEventListener("scroll", onScroll)
+  }, [])
+
+  return (
+    <motion.header
+      initial={{ y: -16, opacity: 0 }}
+      animate={{ y: 0, opacity: 1 }}
+      transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
+      className={`fixed top-0 inset-x-0 z-50 transition-all duration-700 ${
+        scrolled
+          ? "backdrop-blur-xl bg-void/55 border-b border-white/[0.06]"
+          : "bg-transparent border-b border-transparent"
+      }`}
+    >
+      <div className="max-w-[1280px] mx-auto h-16 md:h-[68px] px-5 md:px-10 flex items-center gap-8">
+        <Link href="/" className="flex items-center gap-2.5 group">
+          <span className="relative w-6 h-6 flex items-center justify-center">
+            <span className="absolute inset-0 rounded-full bg-starlight/20 blur-md group-hover:bg-starlight/40 transition-all duration-700" />
+            <svg viewBox="0 0 24 24" className="relative w-4 h-4 text-starlight">
+              <path
+                d="M12 2 L13.5 9 L20 10.5 L13.5 12 L12 19 L10.5 12 L4 10.5 L10.5 9 Z"
+                fill="currentColor"
+                opacity="0.9"
+              />
+            </svg>
+          </span>
+          <span className="text-display text-lg text-bone tracking-tight">
+            StarlightMail
+          </span>
+        </Link>
+
+        <nav className="hidden md:flex items-center gap-7 ml-2">
+          {links.map((l) => (
+            <a
+              key={l.href}
+              href={l.href}
+              className="text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-500 tracking-wide"
+            >
+              {l.label}
+            </a>
+          ))}
+        </nav>
+
+        <div className="flex-1" />
+
+        <Link
+          href="/auth/login"
+          className="hidden sm:inline-flex text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-500 tracking-wide"
+        >
+          登录
+        </Link>
+
+        <Link
+          href="/mail"
+          className="group relative inline-flex items-center gap-2 h-9 px-4 rounded-full text-[12.5px] font-medium tracking-wide overflow-hidden transition-all duration-500 active:scale-[0.98] bg-bone text-void border border-transparent hover:scale-[1.02]"
+        >
+          <PenNib size={13} weight="light" className="relative z-10" />
+          <span className="relative z-10">写信</span>
+          <span className="absolute inset-0 bg-starlight translate-y-full group-hover:translate-y-0 transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]" />
+        </Link>
+      </div>
+    </motion.header>
+  )
+}

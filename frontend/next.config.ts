@@ -1,33 +1,14 @@
-import type { NextConfig } from "next";
-
-const BACKEND_URL = process.env.NEXT_PUBLIC_OAUTH_BASE_URL?.replace(/\/oauth\/?$/, "") || "http://localhost:8000";
+import type { NextConfig } from "next"
+import path from "node:path"
 
 const nextConfig: NextConfig = {
-  output: "standalone",
-  images: {
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "**",
-      },
-    ],
+  reactStrictMode: true,
+  // Match the Vite project's behavior — type-check separately, don't block builds on lint
+  eslint: {
+    ignoreDuringBuilds: true,
   },
-  async rewrites() {
-    return [
-      {
-        source: "/oauth/token",
-        destination: `${BACKEND_URL}/oauth/token`,
-      },
-      {
-        source: "/oauth/authorize",
-        destination: `${BACKEND_URL}/oauth/authorize`,
-      },
-      {
-        source: "/oauth/userinfo",
-        destination: `${BACKEND_URL}/oauth/userinfo`,
-      },
-    ];
-  },
-};
+  // This project lives inside a workspace that has a sibling Vite app at ../
+  outputFileTracingRoot: path.join(__dirname),
+}
 
-export default nextConfig;
+export default nextConfig

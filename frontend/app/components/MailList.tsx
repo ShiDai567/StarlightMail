@@ -1,0 +1,249 @@
+"use client"
+
+import { motion } from "motion/react"
+import { Star, Paperclip } from "@phosphor-icons/react"
+import type { Email, FolderId, LabelId } from "../data"
+import { labels } from "../data"
+
+interface Props {
+  items: Email[]
+  selectedId: string
+  filter: "all" | "unread" | "starred"
+  onFilter: (f: "all" | "unread" | "starred") => void
+  onSelect: (id: string) => void
+  onStar: (id: string) => void
+  folder: FolderId
+  activeLabel: LabelId | null
+}
+
+const folderTitle: Record<FolderId, string> = {
+  inbox: "收件箱",
+  starred: "已加星标",
+  sent: "已发送",
+  drafts: "草稿",
+  archive: "归档",
+  trash: "废纸篓",
+}
+
+export function MailList({
+  items,
+  selectedId,
+  filter,
+  onFilter,
+  onSelect,
+  onStar,
+  folder,
+  activeLabel,
+}: Props) {
+  const heading = activeLabel
+    ? labels[activeLabel].name
+    : folderTitle[folder]
+
+  return (
+    <section className="relative h-full flex flex-col min-w-0 border-r border-white/[0.06] bg-void/20 backdrop-blur-sm">
+      {/* Heading */}
+      <div className="px-4 md:px-6 pt-5 md:pt-6 pb-3 md:pb-4 flex-shrink-0">
+        <div className="flex items-baseline justify-between mb-4 md:mb-5">
+          <h2 className="text-display text-2xl md:text-3xl md:text-[2rem] text-bone tracking-tight leading-none">
+            {heading}
+          </h2>
+          <span className="text-mono-cosmic text-bone/30 text-[13px] md:text-base">
+            {String(items.length).padStart(2, "0")} 封
+          </span>
+        </div>
+
+        {/* Tabs */}
+        {folder === "inbox" && !activeLabel && (
+          <div className="flex items-center gap-1 border-b border-white/[0.06] -mx-1">
+            {(["all", "unread", "starred"] as const).map((f) => (
+              <button
+                key={f}
+                onClick={() => onFilter(f)}
+                className={`relative h-9 px-3 text-[12px] tracking-wide transition-colors duration-500 ${
+                  filter === f
+                    ? "text-bone"
+                    : "text-bone/45 hover:text-bone/70"
+                }`}
+              >
+                <span>{f === "all" ? "全部" : f === "unread" ? "未读" : "已加星标"}</span>
+                {filter === f && (
+                  <motion.span
+                    layoutId="filter-underline"
+                    className="absolute left-2 right-2 -bottom-px h-px bg-starlight"
+                    transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                  />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* List */}
+      <div className="flex-1 overflow-y-auto pb-2">
+        {items.length === 0 ? (
+          <div className="px-6 py-20 text-center">
+            <div className="text-display italic font-light text-bone/60 text-lg mb-2">
+              没有邮件。
+            </div>
+            <p className="text-bone/40 text-[12.5px] leading-relaxed">
+              换个文件夹，或清空搜索。
+            </p>
+          </div>
+        ) : (
+          <ul>
+            {items.map((email, i) => (
+              <MailRow
+                key={email.id}
+                email={email}
+                index={i}
+                active={email.id === selectedId}
+                onSelect={() => onSelect(email.id)}
+                onStar={() => onStar(email.id)}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function MailRow({
+  email,
+  index,
+  active,
+  onSelect,
+  onStar,
+}: {
+  email: Email
+  index: number
+  active: boolean
+  onSelect: () => void
+  onStar: () => void
+}) {
+  return (
+    <motion.li
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, delay: Math.min(index * 0.02, 0.2) }}
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault()
+            onSelect()
+          }
+        }}
+        className={`group relative w-full text-left px-4 md:px-6 py-3.5 md:py-4 border-b border-white/[0.04] transition-colors duration-500 cursor-pointer focus:outline-none focus-visible:bg-white/[0.04] ${
+          active
+            ? "bg-white/[0.04]"
+            : "hover:bg-white/[0.02]"
+        }`}
+      >
+        {/* Active rail */}
+        {active && (
+          <span className="absolute left-0 top-3 bottom-3 w-px bg-starlight" />
+        )}
+
+        <div className="flex items-start gap-3 md:gap-3.5">
+          {/* Avatar */}
+          <div className="relative flex-shrink-0 w-8 h-8 md:w-9 md:h-9 rounded-full overflow-hidden border border-white/[0.08]">
+            <span
+              className="absolute inset-0"
+              style={{
+                background:
+                  "linear-gradient(135deg, #1a1428 0%, #0F0F22 50%, #0A0A1A 100%)",
+              }}
+            />
+            <span className="absolute inset-0 flex items-center justify-center text-display italic font-light text-bone/85 text-[11px] md:text-[12.5px]">
+              {email.from.initials}
+            </span>
+          </div>
+
+          <div className="flex-1 min-w-0">
+            <div className="flex items-baseline justify-between gap-2 md:gap-3 mb-0.5 md:mb-1">
+              <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
+                <span
+                  className={`truncate font-light tracking-tight ${
+                    email.unread
+                      ? "text-bone"
+                      : "text-bone/55"
+                  }`}
+                  style={{
+                    fontFamily: "var(--font-display)",
+                    fontSize: "0.875rem",
+                    fontStyle: "italic",
+                    fontWeight: 300,
+                  }}
+                >
+                  {email.from.name}
+                </span>
+                {email.labels.length > 0 && (
+                  <div className="hidden lg:flex items-center gap-1">
+                    {email.labels.slice(0, 2).map((id) => (
+                      <span
+                        key={id}
+                        className={`w-1 h-1 rounded-full ${labels[id].tone} opacity-70`}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+              <span
+                className={`flex-shrink-0 text-mono-cosmic text-[9px] md:text-[10px] ${
+                  email.unread ? "text-starlight/80" : "text-bone/30"
+                }`}
+              >
+                {email.stamp}
+              </span>
+            </div>
+
+            <div
+              className={`truncate text-[12.5px] md:text-[13px] leading-snug mb-0.5 md:mb-1 ${
+                email.unread ? "text-bone/90" : "text-bone/60"
+              }`}
+            >
+              {email.subject}
+            </div>
+            <div className="flex items-center gap-2">
+              <p className="truncate text-[11px] md:text-[12px] text-bone/45 leading-snug flex-1 min-w-0">
+                {email.preview}
+              </p>
+              {email.attachments && email.attachments.length > 0 && (
+                <Paperclip
+                  size={11}
+                  weight="light"
+                  className="flex-shrink-0 text-bone/35"
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Star */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onStar()
+            }}
+            aria-label="切换星标"
+            className={`flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center transition-colors duration-500 focus:outline-none focus-visible:text-bone ${
+              email.starred
+                ? "text-starlight"
+                : "text-bone/20 hover:text-bone/50"
+            }`}
+          >
+            <Star
+              size={14}
+              weight={email.starred ? "fill" : "light"}
+            />
+          </button>
+        </div>
+      </div>
+    </motion.li>
+  )
+}
