@@ -10,25 +10,29 @@ import os
 
 from dotenv import load_dotenv
 
-# 加载 .env 文件，确保环境变量在读取配置前生效
 env_path = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(env_path)
 
-from .config_loader import config
+from .config_loader import config  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # ---------------------------------------------------------------------------
-# Django 核心配置 (来自 .env)
+# Django 核心配置
 # ---------------------------------------------------------------------------
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "change-me-in-production")
 
 DEBUG = os.environ.get("DEBUG", "True").lower() in ("true", "1", "yes")
 
-ALLOWED_HOSTS = os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+ALLOWED_HOSTS = os.environ.get(
+    "ALLOWED_HOSTS", "localhost,127.0.0.1"
+).split(",")
 
-# Application definition
+# ---------------------------------------------------------------------------
+# Apps
+# ---------------------------------------------------------------------------
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -36,10 +40,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    # Third party
     "rest_framework",
     "corsheaders",
-    # Local apps
     "apps.accounts",
     "apps.mail",
     "apps.oauth2",
@@ -77,7 +79,7 @@ TEMPLATES = [
 WSGI_APPLICATION = "core.wsgi.application"
 
 # ---------------------------------------------------------------------------
-# Database (来自 YAML)
+# Database
 # ---------------------------------------------------------------------------
 
 DATABASES = {
@@ -93,11 +95,12 @@ DATABASES = {
 
 # ---------------------------------------------------------------------------
 # Auth User Model
+# 注：User 不再继承 AbstractBaseUser，仅暴露给 oauth2 / admin 用于外键。
+# 真实密码校验在 accounts.views 内部完成。
 # ---------------------------------------------------------------------------
 
 AUTH_USER_MODEL = "accounts.User"
 
-# Password validation
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
@@ -105,26 +108,22 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-# Internationalization
 LANGUAGE_CODE = "zh-hans"
 TIME_ZONE = "Asia/Shanghai"
 USE_I18N = True
 USE_TZ = True
 
-# Static files (CSS, JavaScript, Images)
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-
-# Default primary key field type
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # ---------------------------------------------------------------------------
-# CORS (来自 .env)
-# 注意：第三方项目如需调用本项目的 OAuth2 接口（如 /oauth/userinfo），
-# 必须将第三方项目的域名加入 CORS_ALLOWED_ORIGINS（逗号分隔）。
+# CORS
 # ---------------------------------------------------------------------------
 
-CORS_ALLOWED_ORIGINS = os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+CORS_ALLOWED_ORIGINS = os.environ.get(
+    "CORS_ALLOWED_ORIGINS", "http://localhost:3000"
+).split(",")
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = [
     "accept",
@@ -138,7 +137,7 @@ CORS_ALLOW_HEADERS = [
 ]
 
 # ---------------------------------------------------------------------------
-# Mail Domains (来自 YAML)
+# Mail (来自 YAML)
 # ---------------------------------------------------------------------------
 
 MAIL_DOMAINS = list(config.mail_domains.to_dict().keys())
@@ -149,6 +148,13 @@ MAIL_DOMAINS = list(config.mail_domains.to_dict().keys())
 
 OAUTH2_ACCESS_TOKEN_EXPIRE_SECONDS = config.oauth2.access_token_expire_seconds
 OAUTH2_REFRESH_TOKEN_EXPIRE_SECONDS = config.oauth2.refresh_token_expire_seconds
+
+# ---------------------------------------------------------------------------
+# Webmail 自有会话 / 激活令牌 TTL
+# ---------------------------------------------------------------------------
+
+SESSION_DEFAULT_TTL_SECONDS = 24 * 60 * 60
+ACTIVATION_TOKEN_TTL_SECONDS = 10 * 60
 
 # ---------------------------------------------------------------------------
 # REST Framework

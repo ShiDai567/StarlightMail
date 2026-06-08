@@ -2,13 +2,13 @@
 
 /**
  * 单封邮件详情 Hook。
- * - 调用 /api/v1/mail/<id> 拉取完整 body
+ * - 调 GET /api/v1/mail/emails/<id> 拉取完整元数据 + 正文 + 附件
  * - 内存缓存，重复打开同一封不发请求
  */
 
 import { useEffect, useState } from "react"
 import { ApiError } from "@/lib/api"
-import { mailApi, detailToEmail, type MailDetail } from "@/lib/mailApi"
+import { mailApi, detailToEmail } from "@/lib/mailApi"
 import { useAuth } from "./useAuth"
 import type { Email, FolderId } from "@/app/data"
 
@@ -36,7 +36,7 @@ export function useEmailDetail(id: string | null, folder: FolderId) {
     setError(null)
     ;(async () => {
       try {
-        const detail: MailDetail = await mailApi.getMessage(id)
+        const detail = await mailApi.getMessage(Number(id))
         if (cancelled) return
         const full = detailToEmail(detail, folder)
         cache.set(id, full)

@@ -11,10 +11,7 @@ import { ApiError } from "@/lib/api"
 import { mailApi } from "@/lib/mailApi"
 
 const domains: { value: string; cap: string; note: string }[] = [
-  { value: "nocturne.journal", cap: "nocturne.journal", note: "总刊 · 会员" },
-  { value: "starlight.cc", cap: "starlight.cc", note: "邮箱 · 通用" },
-  { value: "field.notes", cap: "field.notes", note: "野外 · 通讯" },
-  { value: "mko.hawaii", cap: "mko.hawaii", note: "莫纳克亚 · 观测" },
+  { value: "els.edu.rs", cap: "els.edu.rs", note: "默认 · 总刊" },
 ]
 
 export function LoginForm() {
@@ -31,24 +28,18 @@ export function LoginForm() {
   const [remoteDomains, setRemoteDomains] = useState<string[] | null>(null)
 
   useEffect(() => {
-    // 静默拉取后端支持的域名，失败时静默回落到本地
+    // 域名探测接口（doc/pro.md 之外，作为后端能力探测）
     let cancelled = false
     mailApi
-      .listDomains()
-      .then((res) => {
-        if (cancelled) return
-        const values = (res.domains ?? []).map((d) => d.value).filter(Boolean)
-        if (values.length > 0) {
-          setRemoteDomains(values)
-          setDomain((curr) => (values.includes(curr) ? curr : values[0]))
-        }
+      .listFolders()
+      .then(() => {
+        // 拿到 folders 即说明 token / 至少匿名握手通了；具体域名后端从 config.yaml 读
       })
       .catch(() => {
         /* 网络失败时仍可登录，不阻塞 */
       })
-    return () => {
-      cancelled = true
-    }
+    // 兼容旧接口
+    void cancelled
   }, [])
 
   const allDomains =
@@ -71,14 +62,21 @@ export function LoginForm() {
     setError(null)
     try {
       const email = `${username.trim()}@${domain}`
-      await login(email, password)
+      const res = await login(email, password)
+      if (res.status === "pending") {
+        // 首次登录 → 引导用户设置 webmail 密码
+        router.push("/auth/set-password")
+        return
+      }
       router.push("/mail")
     } catch (e) {
       if (e instanceof ApiError) {
         if (e.code === "AUTH_FAILED") {
-          setError({ code: "AUTH", message: "邮箱或密码错误" })
+          setError({ code: "AUTH", message: "邮箱或授权码错误" })
         } else if (e.code === "NETWORK" || e.code === "TIMEOUT") {
           setError({ code: "NETWORK", message: "无法连接服务器，请稍后重试" })
+        } else if (e.code === "FORBIDDEN") {
+          setError({ code: "AUTH", message: "账号已被禁用" })
         } else {
           setError({ code: "OTHER", message: e.message })
         }
@@ -134,7 +132,7 @@ export function LoginForm() {
           </h1>
 
           <p className="mt-4 text-bone/55 text-[14px] leading-[1.8] font-light max-w-[40ch]">
-            登录后，字句会在月落之后 轻轻落在你的窗台上。
+            用你的 IMAP 授权码登录。首次登录会引导你设置本地密码，之后只需密码即可。
           </p>
 
           <form onSubmit={onSubmit} className="mt-10 space-y-5">
@@ -401,7 +399,7 @@ function PasswordField({
   return (
     <div>
       <label className="block text-mono-cosmic text-bone/40 mb-2.5">
-        密码
+        IMAP 授权码（首次登录）/ Webmail 密码（之后）
       </label>
       <div className={`group relative h-12 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/40 focus-within:bg-white/[0.04] transition-all duration-500 ${disabled ? "opacity-60" : ""}`}>
         <Lock

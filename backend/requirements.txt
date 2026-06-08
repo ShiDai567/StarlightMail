@@ -8,6 +8,7 @@ python-dotenv>=1.0
 celery>=5.3
 redis>=5.0
 psycopg2-binary>=2.9
+cryptography>=42.0
 
 gunicorn>=21.0
 django-cors-headers>=4.0

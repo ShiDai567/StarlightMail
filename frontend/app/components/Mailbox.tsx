@@ -94,12 +94,32 @@ export function Mailbox() {
     return summarySelected
   }, [summarySelected, detailed])
 
-  const counts: { inbox: number; starred: number; drafts: number } = useMemo(() => {
-    const c = { inbox: 0, starred: 0, drafts: 0 }
+  const counts: {
+    inbox: number
+    starred: number
+    drafts: number
+    sent: number
+    junk: number
+    trash: number
+    archive: number
+  } = useMemo(() => {
+    const c = {
+      inbox: 0,
+      starred: 0,
+      drafts: 0,
+      sent: 0,
+      junk: 0,
+      trash: 0,
+      archive: 0,
+    }
     for (const e of mailbox.emails) {
       if (e.unread && e.folder === "inbox") c.inbox++
       if (e.starred) c.starred++
       if (e.folder === "drafts") c.drafts++
+      if (e.folder === "sent") c.sent++
+      if (e.folder === "junk") c.junk++
+      if (e.folder === "trash") c.trash++
+      if (e.folder === "archive") c.archive++
     }
     return c
   }, [mailbox.emails])
@@ -166,7 +186,7 @@ export function Mailbox() {
             folder={mailbox.folder}
             activeLabel={activeLabel}
             counts={counts}
-            emails={mailbox.emails}
+            folders={mailbox.folders}
             onFolder={switchFolder}
             onLabel={switchLabel}
             onCompose={toggleCompose}

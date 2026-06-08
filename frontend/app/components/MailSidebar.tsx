@@ -13,50 +13,77 @@ import {
   X,
   ShieldSlash,
 } from "@phosphor-icons/react"
-import type { Email, FolderId, LabelId } from "../data"
+import type { FolderId, LabelId } from "../data"
 import { labels } from "../data"
+import type { MailFolder, FolderKind } from "@/lib/mailApi"
+import { folderKindLabel } from "@/lib/mailApi"
 
 interface Props {
   folder: FolderId
   activeLabel: LabelId | null
-  counts: { inbox: number; starred: number; drafts: number }
-  emails: Email[]
+  counts: { inbox: number; starred: number; drafts: number; junk: number; trash: number; archive: number; sent: number }
+  folders: MailFolder[]
   onFolder: (id: FolderId) => void
   onLabel: (id: LabelId | null) => void
   onCompose: () => void
   composing: boolean
 }
 
-const folders: { id: FolderId; name: string; Icon: typeof Archive }[] = [
-  { id: "inbox", name: "收件箱", Icon: File },
-  { id: "starred", name: "已加星标", Icon: Star },
-  { id: "sent", name: "已发送", Icon: PaperPlaneTilt },
-  { id: "drafts", name: "草稿", Icon: PencilSimpleLine },
-  { id: "junk", name: "垃圾邮件", Icon: ShieldSlash },
-  { id: "archive", name: "归档", Icon: Archive },
-  { id: "trash", name: "废纸篓", Icon: Trash },
-]
+const folderIconMap: Record<FolderKind, typeof File> = {
+  inbox: File,
+  sent: PaperPlaneTilt,
+  drafts: PencilSimpleLine,
+  junk: ShieldSlash,
+  trash: Trash,
+  archive: Archive,
+  custom: File,
+}
 
 export function MailSidebar({
   folder,
   activeLabel,
   counts,
-  emails,
+  folders,
   onFolder,
   onLabel,
   onCompose,
   composing,
 }: Props) {
   const [mobileOpen, setMobileOpen] = useState(false)
+
   const labelCounts = labelsList.map((id) => ({
     id,
-    n: emails.filter((e) => e.labels.includes(id)).length,
+    n: 0, // 标签系统暂未对接后端
   }))
+
+  // 真实 folders + 几个固定入口
+  const realFolderEntries: { id: FolderId; name: string; kind: FolderKind; Icon: typeof File; unread: number; total: number }[] = [
+    ...folders.map((f) => ({
+      id: f.kind as FolderId,
+      name: f.name || folderKindLabel[f.kind],
+      kind: f.kind,
+      Icon: folderIconMap[f.kind] ?? File,
+      unread: f.unread_count,
+      total: f.total_count,
+    })),
+  ]
+
+  // 固定把 starred 排到最前
+  const orderedEntries = [
+    {
+      id: "starred" as FolderId,
+      name: "已加星标",
+      kind: "starred" as never,
+      Icon: Star,
+      unread: counts.starred,
+      total: 0,
+    },
+    ...realFolderEntries,
+  ]
 
   const SidebarContent = () => (
     <aside className="relative h-full flex flex-col border-r border-white/[0.06] bg-void/30 backdrop-blur-sm w-full">
       <div className="p-5 md:p-6">
-        {/* Compose */}
         <motion.button
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -82,22 +109,29 @@ export function MailSidebar({
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 pb-6 space-y-7">
-        {/* Folders */}
         <div>
           <div className="px-3 mb-3 text-mono-cosmic text-bone/30">邮箱</div>
           <ul className="space-y-0.5">
-            {folders.map((f) => {
+            {orderedEntries.map((f) => {
               const isActive = folder === f.id && !activeLabel
               const count =
                 f.id === "inbox"
                   ? counts.inbox
                   : f.id === "starred"
-                    ? counts.starred
-                    : f.id === "drafts"
-                      ? counts.drafts
-                      : null
+                  ? counts.starred
+                  : f.id === "drafts"
+                  ? counts.drafts
+                  : f.id === "junk"
+                  ? counts.junk
+                  : f.id === "trash"
+                  ? counts.trash
+                  : f.id === "archive"
+                  ? counts.archive
+                  : f.id === "sent"
+                  ? counts.sent
+                  : f.unread
               return (
-                <li key={f.id}>
+                <li key={String(f.id)}>
                   <button
                     onClick={() => onFolder(f.id)}
                     className={`group relative w-full flex items-center gap-3 h-10 md:h-9 px-3 rounded-lg text-[13px] transition-all duration-500 ${
@@ -114,7 +148,9 @@ export function MailSidebar({
                       }`}
                     />
                     <span
-                      className={`flex-1 text-left tracking-wide ${isActive ? "font-medium" : "font-light"}`}
+                      className={`flex-1 text-left tracking-wide ${
+                        isActive ? "font-medium" : "font-light"
+                      }`}
                     >
                       {f.name}
                     </span>
@@ -141,7 +177,6 @@ export function MailSidebar({
           </ul>
         </div>
 
-        {/* Labels */}
         <div>
           <div className="px-3 mb-3 text-mono-cosmic text-bone/30 flex items-center justify-between">
             <span>标签</span>
@@ -150,7 +185,7 @@ export function MailSidebar({
             </button>
           </div>
           <ul className="space-y-0.5">
-            {labelCounts.map(({ id, n }) => {
+            {labelCounts.map(({ id }) => {
               const isActive = activeLabel === id
               const meta = labels[id]
               return (
@@ -176,7 +211,7 @@ export function MailSidebar({
                         isActive ? "text-bone/55" : "text-bone/30"
                       }`}
                     >
-                      {String(n).padStart(2, "0")}
+                      00
                     </span>
                   </button>
                 </li>
@@ -186,7 +221,6 @@ export function MailSidebar({
         </div>
       </nav>
 
-      {/* Footer — storage */}
       <div className="p-5 border-t border-white/[0.04]">
         <div className="flex items-center justify-between text-mono-cosmic text-bone/35 mb-2">
           <span>存储</span>
@@ -210,7 +244,6 @@ export function MailSidebar({
 
   return (
     <>
-      {/* Mobile Hamburger */}
       <div className="md:hidden absolute top-4 left-4 z-50">
         <button
           onClick={() => setMobileOpen(true)}
@@ -222,12 +255,10 @@ export function MailSidebar({
         </button>
       </div>
 
-      {/* Desktop Sidebar */}
       <div className="hidden md:block h-full">
         <SidebarContent />
       </div>
 
-      {/* Mobile Sidebar Drawer */}
       <AnimatePresence>
         {mobileOpen && (
           <>

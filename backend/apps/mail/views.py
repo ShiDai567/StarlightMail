@@ -1,411 +1,416 @@
 """
-邮件服务核心视图
+邮件 HTTP 视图
 
-提供收件箱列表、邮件详情、发送邮件、域名列表、邮件同步等 API 端点。
-同步策略：
-  1. 首次登录：全量拉取 IMAP → 存入数据库 (SyncedMail)
-  2. 后续访问：优先从数据库读取，增量同步新邮件
-  3. 手动/定时刷新：执行增量同步
+端点：
+  GET    /api/v1/mail/folders                       文件夹列表
+  GET    /api/v1/mail/folders/<id>/emails           某文件夹下邮件列表
+  GET    /api/v1/mail/emails/<id>                   邮件元数据 + 正文 + 附件
+  GET    /api/v1/mail/emails/<id>/content           邮件正文（懒加载）
+  GET    /api/v1/mail/emails/<id>/attachments/<aid> 下载附件
+  POST   /api/v1/mail/send                          通过 SMTP 发邮件
+  POST   /api/v1/mail/sync                          手动触发同步
+  POST   /api/v1/mail/emails/<id>/read              标记已读 / 未读
+  POST   /api/v1/mail/emails/<id>/flag              切换星标
+  POST   /api/v1/mail/emails/<id>/move              在文件夹之间移动（已归档 / 已删除）
 """
+
+from __future__ import annotations
 
 import json
 import logging
-import datetime
-import imaplib
-from django.http import JsonResponse
+from typing import Optional
+
+from django.http import FileResponse, Http404, JsonResponse
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 from django.utils import timezone
-from django.conf import settings
 
-from apps.accounts.models import UserSession
-from apps.accounts.views import _decrypt_password
-from apps.mail.services import IMAPMailService, SMTPMailService, IMAPConnectionPool, get_mail_config
-from apps.mail.models import UserMailAccount, SyncedMail
+from apps.accounts.services import (
+    AuthError,
+    ResolvedSession,
+    resolve_bearer_token,
+)
+from apps.mail.models import Attachment, Email, EmailContent, MailFolder
+from apps.mail.services import IMAPMailService, SMTPMailService
 
 logger = logging.getLogger(__name__)
 
 
-def get_auth_user_session(request):
-    """从请求头中提取 Bearer Token，返回 (user, email, password, session) 或 (None, None, None, None)。"""
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        return None, None, None, None
+# ---------------------------------------------------------------------------
+# 辅助
+# ---------------------------------------------------------------------------
 
-    token = auth_header.split(" ", 1)[1].strip()
-    if not token:
-        return None, None, None, None
-
-    try:
-        session = UserSession.objects.select_related("user").get(id=token)
-    except (UserSession.DoesNotExist, Exception):
-        return None, None, None, None
-
-    if session.is_expired:
-        session.delete()
-        return None, None, None, None
-
-    password = _decrypt_password(session.password_encrypted)
-    return session.user, session.email, password, session
+def _auth(request) -> Optional[ResolvedSession]:
+    return resolve_bearer_token(request.headers.get("Authorization", ""))
 
 
-def _detect_sent_folder(email: str, password: str) -> str:
-    """
-    检测 Sent 文件夹名称的通用辅助函数。
-    避免在多个视图中重复检测逻辑。
-    """
-    sent_folder = "Sent"
-    probe_conn = None
-    try:
-        cfg = get_mail_config(email)
-        if cfg.imap_use_ssl:
-            probe_conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
-        else:
-            probe_conn = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
-
-        status, _ = probe_conn.login(email, password)
-        if status == "OK":
-            sent_folder = IMAPMailService.detect_sent_folder(probe_conn)
-        else:
-            logger.warning("IMAP login failed during Sent folder detection for %s", email)
-    except Exception as e:
-        logger.warning("Sent folder detection failed for %s: %s", email, str(e))
-    finally:
-        if probe_conn:
-            try:
-                probe_conn.logout()
-            except Exception:
-                pass
-
-    return sent_folder
+def _err(code: str, message: str, status: int = 400) -> JsonResponse:
+    return JsonResponse({"error": code, "message": message}, status=status)
 
 
-def _mail_to_dict(mail):
-    """将 SyncedMail 模型对象转换为 API 返回的字典格式。"""
-    date_val = mail.date.isoformat() if mail.date else timezone.now().isoformat()
+def _folder_to_dict(folder: MailFolder) -> dict:
     return {
-        "id": str(mail.id),
-        "subject": mail.subject,
-        "from": mail.sender,
-        "date": date_val,
-        "preview": mail.body_preview,
-        "is_read": mail.is_read,
+        "id": folder.id,
+        "name": folder.name,
+        "path": folder.path,
+        "kind": folder.kind,
+        "parent_id": folder.parent_id,
+        "unread_count": folder.unread_count,
+        "total_count": folder.total_count,
+        "uid_validity": folder.uid_validity,
+        "uid_next": folder.uid_next,
+        "last_synced_at": folder.last_synced_at.isoformat() if folder.last_synced_at else None,
     }
 
 
+def _email_summary_to_dict(email: Email) -> dict:
+    return {
+        "id": email.id,
+        "folder_id": email.folder_id,
+        "msg_uid": str(email.msg_uid),
+        "message_id": email.message_id,
+        "from": _format_address(email.from_address, email.from_name),
+        "from_address": email.from_address,
+        "from_name": email.from_name,
+        "to": email.to_addresses,
+        "cc": email.cc_addresses,
+        "subject": email.subject or "(无主题)",
+        "preview": _make_preview(email),
+        "date": email.mail_date.isoformat() if email.mail_date else None,
+        "mail_date": email.mail_date.isoformat() if email.mail_date else None,
+        "is_read": email.is_read,
+        "is_flagged": email.is_flagged,
+        "has_attachments": email.has_attachments,
+        "size": email.size,
+    }
+
+
+def _format_address(email: str, name: str) -> str:
+    if name and name != email:
+        return f"{name} <{email}>"
+    return email
+
+
+def _make_preview(email: Email) -> str:
+    try:
+        content = email.content
+    except EmailContent.DoesNotExist:
+        return ""
+    src = content.body_text or content.body_html or ""
+    if not src:
+        return ""
+    # 去标签
+    import re
+    text = re.sub(r"<[^>]+>", " ", src)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:200]
+
+
+# ---------------------------------------------------------------------------
+# 文件夹
+# ---------------------------------------------------------------------------
+
 @method_decorator(csrf_exempt, name="dispatch")
-class DomainListView(View):
-    """
-    GET /api/v1/mail/domains
-    返回系统支持的所有邮箱域名列表。
-    """
+class FolderListView(View):
+    """GET /api/v1/mail/folders"""
 
     def get(self, request):
-        domains = getattr(settings, "MAIL_DOMAINS", ["example.com"])
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
+        folders = list(
+            MailFolder.objects.filter(user=auth.user).order_by("kind", "path")
+        )
+        return JsonResponse({"folders": [_folder_to_dict(f) for f in folders]})
+
+
+# ---------------------------------------------------------------------------
+# 文件夹下的邮件列表
+# ---------------------------------------------------------------------------
+
+@method_decorator(csrf_exempt, name="dispatch")
+class FolderEmailListView(View):
+    """GET /api/v1/mail/folders/<id>/emails"""
+
+    def get(self, request, folder_id: int):
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
+        try:
+            page = int(request.GET.get("page", 1))
+            page_size = min(int(request.GET.get("page_size", 50)), 200)
+        except (TypeError, ValueError):
+            return _err("invalid_parameter", "page / page_size 必须是整数", 400)
+
+        mails, total, has_more = IMAPMailService.list_mails(
+            user=auth.user, password=auth.imap_password,
+            folder_id=folder_id, page=page, page_size=page_size,
+        )
         return JsonResponse({
-            "domains": [{"label": d, "value": d} for d in domains]
+            "emails": [_email_summary_to_dict(m) for m in mails],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "has_more": has_more,
+        })
+
+
+# ---------------------------------------------------------------------------
+# 单封邮件详情
+# ---------------------------------------------------------------------------
+
+@method_decorator(csrf_exempt, name="dispatch")
+class EmailDetailView(View):
+    """GET /api/v1/mail/emails/<id>"""
+
+    def get(self, request, email_id: int):
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
+        email_obj, content, attachments = IMAPMailService.get_message_with_attachments(
+            auth.user, email_id,
+        )
+        if email_obj is None:
+            return _err("not_found", "邮件不存在", 404)
+        return JsonResponse({
+            **_email_summary_to_dict(email_obj),
+            "body_html": (content.body_html if content else None),
+            "body_text": (content.body_text if content else None),
+            "attachments": [_attachment_to_dict(a) for a in attachments],
         })
 
 
 @method_decorator(csrf_exempt, name="dispatch")
-class InboxView(View):
-    """
-    GET /api/v1/mail/inbox
-    获取收件箱邮件列表。
-    支持 page / page_size 分页参数。
-    """
+class EmailContentView(View):
+    """GET /api/v1/mail/emails/<id>/content  懒加载正文"""
 
-    def get(self, request):
-        user, email, password, session = get_auth_user_session(request)
-        if not email:
-            return JsonResponse({"error": "unauthorized"}, status=401)
-
+    def get(self, request, email_id: int):
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
         try:
-            page = int(request.GET.get("page", 1))
-            page_size = int(request.GET.get("page_size", 20))
-        except (ValueError, TypeError):
-            return JsonResponse({"error": "invalid_parameter", "message": "page and page_size must be integers"}, status=400)
-
+            email_obj = Email.objects.get(pk=email_id, user=auth.user)
+        except Email.DoesNotExist:
+            return _err("not_found", "邮件不存在", 404)
         try:
-            messages = IMAPMailService.list_mails(email, password, folder="INBOX", page=page, page_size=page_size, user=user)
-        except Exception as e:
-            return JsonResponse({"error": "imap_error", "message": str(e)}, status=500)
+            content = email_obj.content
+        except EmailContent.DoesNotExist:
+            content = None
+        return JsonResponse({
+            "email_id": email_obj.id,
+            "body_html": content.body_html if content else None,
+            "body_text": content.body_text if content else None,
+        })
 
-        results = [
-            {
-                "id": msg.id,
-                "subject": msg.subject,
-                "from": msg.sender,
-                "date": msg.date,
-                "preview": msg.preview,
-                "is_read": msg.is_read,
-            }
-            for msg in messages
-        ]
 
-        return JsonResponse({"results": results})
-
+# ---------------------------------------------------------------------------
+# 附件下载
+# ---------------------------------------------------------------------------
 
 @method_decorator(csrf_exempt, name="dispatch")
-class MailDetailView(View):
-    """
-    GET /api/v1/mail/<msg_id>
-    从本地数据库获取单封邮件的完整内容。
-    """
+class AttachmentDownloadView(View):
+    """GET /api/v1/mail/emails/<id>/attachments/<aid>"""
 
-    def get(self, request, msg_id):
-        user, email, password, session = get_auth_user_session(request)
-        if not email:
-            return JsonResponse({"error": "unauthorized"}, status=401)
-
+    def get(self, request, email_id: int, attachment_id: int):
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
         try:
-            account = UserMailAccount.objects.filter(email=email).first()
-            if not account:
-                return JsonResponse({"error": "account_not_found"}, status=404)
+            att = Attachment.objects.select_related("email").get(
+                pk=attachment_id, email_id=email_id, email__user=auth.user,
+            )
+        except Attachment.DoesNotExist:
+            return _err("not_found", "附件不存在", 404)
 
-            mail = SyncedMail.objects.filter(user_account=account, id=msg_id).first()
-            if not mail:
-                return JsonResponse({"error": "message_not_found"}, status=404)
-
-            date_val = mail.date.isoformat() if mail.date else timezone.now().isoformat()
-            return JsonResponse({
-                "id": str(mail.id),
-                "subject": mail.subject or "(无主题)",
-                "from": mail.sender,
-                "to": mail.recipients,
-                "date": date_val,
-                "body": mail.body_html or mail.body_text or "",
-                "is_read": mail.is_read,
-            })
-
-        except Exception as e:
-            return JsonResponse({"error": "server_error", "message": str(e)}, status=500)
+        # 现阶段 storage_path 是占位（未真正写文件流），返回元数据。
+        # 真正接入对象存储后，这里改为 stream attachment_file.open()。
+        return JsonResponse({
+            "id": att.id,
+            "filename": att.filename,
+            "content_type": att.content_type,
+            "file_size": att.file_size,
+            "storage_path": att.storage_path,
+            "content_id": att.content_id,
+            "note": "TODO: stream from object storage",
+        })
 
 
-@method_decorator(csrf_exempt, name="dispatch")
-class SentMailView(View):
-    """
-    GET /api/v1/mail/sent
-    获取已发送邮件列表。
-    自动探测 Sent 文件夹的真实名称，兼容各种邮件服务商。
-    """
-
-    def get(self, request):
-        user, email, password, session = get_auth_user_session(request)
-        if not email:
-            return JsonResponse({"error": "unauthorized"}, status=401)
-
-        page = int(request.GET.get("page", 1))
-        page_size = int(request.GET.get("page_size", 20))
-
-        sent_folder = _detect_sent_folder(email, password)
-
-        try:
-            messages = IMAPMailService.list_mails(email, password, folder=sent_folder, page=page, page_size=page_size, user=user)
-        except Exception as e:
-            return JsonResponse({"error": "imap_error", "message": str(e)}, status=500)
-
-        results = [_mail_to_dict_from_msg(msg) for msg in messages]
-        return JsonResponse({"results": results})
-
-
-def _mail_to_dict_from_msg(msg):
-    """将 MailMessage dataclass 转换为 API 返回格式。"""
+def _attachment_to_dict(a: Attachment) -> dict:
     return {
-        "id": msg.id,
-        "subject": msg.subject,
-        "from": msg.sender,
-        "date": msg.date,
-        "preview": msg.preview,
-        "is_read": msg.is_read,
+        "id": a.id,
+        "filename": a.filename,
+        "content_type": a.content_type,
+        "file_size": a.file_size,
+        "content_id": a.content_id,
     }
 
 
-@method_decorator(csrf_exempt, name="dispatch")
-class DraftsView(View):
-    """
-    GET /api/v1/mail/drafts
-    获取草稿箱邮件列表。
-    自动探测 Drafts 文件夹的真实名称，兼容各种邮件服务商。
-    """
-
-    def get(self, request):
-        user, email, password, session = get_auth_user_session(request)
-        if not email:
-            return JsonResponse({"error": "unauthorized"}, status=401)
-
-        page = int(request.GET.get("page", 1))
-        page_size = int(request.GET.get("page_size", 20))
-
-        conn = None
-        try:
-            cfg = get_mail_config(email)
-            if cfg.imap_use_ssl:
-                conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
-            else:
-                conn = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
-            status, _ = conn.login(email, password)
-
-            if status == "OK":
-                drafts_folder = IMAPMailService.detect_drafts_folder(conn)
-            else:
-                drafts_folder = "Drafts"
-        except Exception:
-            drafts_folder = "Drafts"
-        finally:
-            if conn:
-                try:
-                    conn.logout()
-                except Exception:
-                    pass
-
-        try:
-            messages = IMAPMailService.list_mails(email, password, folder=drafts_folder, page=page, page_size=page_size, user=user)
-        except Exception as e:
-            return JsonResponse({"error": "imap_error", "message": str(e)}, status=500)
-
-        results = [_mail_to_dict_from_msg(msg) for msg in messages]
-        return JsonResponse({"results": results})
-
-
-@method_decorator(csrf_exempt, name="dispatch")
-class JunkMailView(View):
-    """
-    GET /api/v1/mail/junk
-    获取垃圾邮件列表。
-    自动探测 Junk/Spam 文件夹的真实名称，兼容各种邮件服务商。
-    """
-
-    def get(self, request):
-        user, email, password, session = get_auth_user_session(request)
-        if not email:
-            return JsonResponse({"error": "unauthorized"}, status=401)
-
-        page = int(request.GET.get("page", 1))
-        page_size = int(request.GET.get("page_size", 20))
-
-        conn = None
-        try:
-            cfg = get_mail_config(email)
-            if cfg.imap_use_ssl:
-                conn = imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
-            else:
-                conn = imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
-            status, _ = conn.login(email, password)
-
-            if status == "OK":
-                junk_folder = IMAPMailService.detect_junk_folder(conn)
-            else:
-                junk_folder = "Junk"
-        except Exception:
-            junk_folder = "Junk"
-        finally:
-            if conn:
-                try:
-                    conn.logout()
-                except Exception:
-                    pass
-
-        try:
-            messages = IMAPMailService.list_mails(email, password, folder=junk_folder, page=page, page_size=page_size, user=user)
-        except Exception as e:
-            return JsonResponse({"error": "imap_error", "message": str(e)}, status=500)
-
-        results = [_mail_to_dict_from_msg(msg) for msg in messages]
-        return JsonResponse({"results": results})
-
+# ---------------------------------------------------------------------------
+# 发送
+# ---------------------------------------------------------------------------
 
 @method_decorator(csrf_exempt, name="dispatch")
 class SendMailView(View):
-    """
-    POST /api/v1/mail/send
-    通过 SMTP 发送真实邮件，发送后立即写入本地 Sent 记录。
-    """
+    """POST /api/v1/mail/send"""
 
     def post(self, request):
-        user, email, password, session = get_auth_user_session(request)
-        if not email:
-            return JsonResponse({"error": "unauthorized"}, status=401)
-
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
         try:
-            data = json.loads(request.body)
+            data = json.loads(request.body or b"{}")
         except json.JSONDecodeError:
-            return JsonResponse({"error": "invalid_json"}, status=400)
-
-        to = data.get("to", "").strip()
-        subject = data.get("subject", "").strip()
-        body = data.get("body", "").strip()
+            return _err("invalid_json", "请求体不是合法 JSON", 400)
+        to = (data.get("to") or "").strip()
+        subject = (data.get("subject") or "").strip()
+        body = (data.get("body") or "").strip()
+        cc = data.get("cc") or []
+        bcc = data.get("bcc") or []
 
         if not to or not subject or not body:
-            return JsonResponse(
-                {"error": "missing_fields", "message": "to, subject and body are required"},
-                status=400,
-            )
+            return _err("missing_fields", "to / subject / body 不能为空", 400)
 
         try:
             message_id = SMTPMailService.send_email(
-                from_email=email,
-                password=password,
-                to_emails=[to],
+                from_email=auth.email,
+                password=auth.imap_password,
+                to_emails=[a.strip() for a in to.split(",") if a.strip()],
                 subject=subject,
                 body=body,
+                cc_emails=cc or None,
+                bcc_emails=bcc or None,
             )
-
-            # 发送成功后立即写入本地 Sent 文件夹数据库记录
-            try:
-                account = UserMailAccount.objects.filter(email=email).first()
-                if account:
-                    sent_folder = _detect_sent_folder(email, password)
-
-                    SyncedMail.objects.create(
-                        user_account=account,
-                        imap_uid=message_id,
-                        folder=sent_folder,
-                        subject=subject,
-                        sender=email,
-                        recipients=to,
-                        date=timezone.now(),
-                        message_id=message_id,
-                        body_preview=body[:200].replace("\n", " ").replace("\r", " "),
-                        body_html=body,
-                        body_text=body,
-                        is_read=True,
-                    )
-                    logger.info("Sent mail saved to local DB for %s: %s", email, subject)
-            except Exception as save_e:
-                logger.warning("Failed to save sent mail to local DB: %s", str(save_e))
-
-            return JsonResponse({
-                "message": "mail sent",
-                "message_id": message_id,
-                "to": to,
-                "subject": subject,
-            })
         except Exception as e:
-            return JsonResponse({"error": "smtp_error", "message": str(e)}, status=500)
+            logger.exception("SMTP send failed: %s", e)
+            return _err("smtp_error", str(e), 500)
 
+        return JsonResponse({
+            "ok": True,
+            "message_id": message_id,
+            "to": to,
+            "subject": subject,
+        })
+
+
+# ---------------------------------------------------------------------------
+# 同步
+# ---------------------------------------------------------------------------
 
 @method_decorator(csrf_exempt, name="dispatch")
 class SyncMailView(View):
-    """
-    POST /api/v1/mail/sync
-    执行邮件同步（手动/定时刷新时调用）。
-    """
+    """POST /api/v1/mail/sync"""
 
     def post(self, request):
-        user, email, password, session = get_auth_user_session(request)
-        if not email:
-            return JsonResponse({"error": "unauthorized"}, status=401)
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
+        try:
+            result = IMAPMailService.sync_user(auth.user, auth.imap_password)
+        except Exception as e:
+            logger.exception("Sync failed: %s", e)
+            return _err("sync_error", str(e), 500)
+        total = sum(result.values())
+        return JsonResponse({
+            "ok": True,
+            "synced_count": total,
+            "by_folder": result,
+        })
+
+
+# ---------------------------------------------------------------------------
+# 标记已读 / 切换星标
+# ---------------------------------------------------------------------------
+
+@method_decorator(csrf_exempt, name="dispatch")
+class EmailReadView(View):
+    """POST /api/v1/mail/emails/<id>/read"""
+
+    def post(self, request, email_id: int):
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
+        try:
+            data = json.loads(request.body or b"{}")
+        except json.JSONDecodeError:
+            data = {}
+        is_read = bool(data.get("is_read", True))
+        try:
+            email_obj = Email.objects.get(pk=email_id, user=auth.user)
+        except Email.DoesNotExist:
+            return _err("not_found", "邮件不存在", 404)
+        email_obj.is_read = is_read
+        email_obj.save(update_fields=["is_read"])
+
+        # 刷新文件夹 unread_count
+        folder = email_obj.folder
+        folder.unread_count = Email.objects.filter(
+            folder=folder, is_read=False,
+        ).count()
+        folder.save(update_fields=["unread_count"])
+
+        return JsonResponse({"ok": True, "is_read": email_obj.is_read})
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class EmailFlagView(View):
+    """POST /api/v1/mail/emails/<id>/flag"""
+
+    def post(self, request, email_id: int):
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
+        try:
+            data = json.loads(request.body or b"{}")
+        except json.JSONDecodeError:
+            data = {}
+        flagged = bool(data.get("flagged", True))
+        try:
+            email_obj = Email.objects.get(pk=email_id, user=auth.user)
+        except Email.DoesNotExist:
+            return _err("not_found", "邮件不存在", 404)
+        email_obj.is_flagged = flagged
+        email_obj.save(update_fields=["is_flagged"])
+        return JsonResponse({"ok": True, "is_flagged": email_obj.is_flagged})
+
+
+# ---------------------------------------------------------------------------
+# 移动到指定类别（trash / archive / 还原）
+# ---------------------------------------------------------------------------
+
+@method_decorator(csrf_exempt, name="dispatch")
+class EmailMoveView(View):
+    """
+    POST /api/v1/mail/emails/<id>/move
+    Body: { "kind": "trash" | "archive" | "inbox" }
+    注意：仅修改本地 folder 关联；如需同步到 IMAP 服务器 COPY/DELETE 留作扩展。
+    """
+
+    VALID_KINDS = {"trash", "archive", "inbox", "junk"}
+
+    def post(self, request, email_id: int):
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
+        try:
+            data = json.loads(request.body or b"{}")
+        except json.JSONDecodeError:
+            return _err("invalid_json", "请求体不是合法 JSON", 400)
+        kind = (data.get("kind") or "").lower()
+        if kind not in self.VALID_KINDS:
+            return _err("invalid_kind", f"不支持的 kind: {kind}", 400)
 
         try:
-            account = UserMailAccount.objects.filter(email=email).first()
-            full = not account or not account.is_first_synced
-            synced_count = IMAPMailService.sync_all(email, password, user=user, full=full)
-            return JsonResponse({
-                "sync_type": "full" if full else "incremental",
-                "synced_count": synced_count,
-                "message": "Sync completed successfully.",
-            })
-        except Exception as e:
-            return JsonResponse({"error": "sync_error", "message": str(e)}, status=500)
+            email_obj = Email.objects.select_related("folder").get(
+                pk=email_id, user=auth.user,
+            )
+        except Email.DoesNotExist:
+            return _err("not_found", "邮件不存在", 404)
+
+        target = MailFolder.objects.filter(user=auth.user, kind=kind).first()
+        if target is None:
+            return _err("folder_not_found", f"没有类型为 {kind} 的文件夹", 404)
+
+        email_obj.folder = target
+        email_obj.save(update_fields=["folder"])
+        return JsonResponse({"ok": True, "folder_id": target.id})

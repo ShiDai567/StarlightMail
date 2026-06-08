@@ -1,46 +1,64 @@
 "use client"
 
 /**
- * 简化的认证 Hook — 适配 StarlightMail IMAP 登录返回的 UserSession token。
+ * 认证 Hook — 适配 StarlightMail 新登录流程。
  *
- * 数据契约来自后端 POST /api/v1/auth/login：
- *   { access_token, token_type, expires_in, email }
+ * 登录返回 status:
+ *   - "active"  → 颁发 access_token，跳 /mail
+ *   - "pending" → 返回 activation_token，跳 /auth/set-password
+ *
+ * access_token 持久化到 localStorage（slm_token），刷新页面后自动恢复。
  */
 
 import { useCallback, useEffect, useState } from "react"
+import { authApi } from "@/lib/mailApi"
 import { ApiError, getToken, setToken } from "@/lib/api"
 
 export interface AuthState {
   token: string | null
   email: string | null
+  status: "active" | "pending" | null
   expiresAt: number | null
 }
 
 const EMAIL_KEY = "slm_email"
 const EXP_KEY = "slm_token_exp"
+const STATUS_KEY = "slm_status"
 
 function readState(): AuthState {
-  if (typeof window === "undefined") return { token: null, email: null, expiresAt: null }
+  if (typeof window === "undefined")
+    return { token: null, email: null, status: null, expiresAt: null }
   const token = getToken()
   const email = window.localStorage.getItem(EMAIL_KEY)
   const exp = window.localStorage.getItem(EXP_KEY)
+  const status = window.localStorage.getItem(STATUS_KEY) as AuthState["status"]
   return {
     token,
     email,
+    status: token ? status ?? "active" : null,
     expiresAt: exp ? Number(exp) : null,
   }
 }
 
 export function useAuth() {
-  const [state, setState] = useState<AuthState>({ token: null, email: null, expiresAt: null })
+  const [state, setState] = useState<AuthState>({
+    token: null,
+    email: null,
+    status: null,
+    expiresAt: null,
+  })
   const [hydrated, setHydrated] = useState(false)
 
   useEffect(() => {
     setState(readState())
     setHydrated(true)
-    // 跨 tab 同步
     const onStorage = (e: StorageEvent) => {
-      if (e.key === "slm_token" || e.key === EMAIL_KEY || e.key === EXP_KEY) {
+      if (
+        e.key === "slm_token" ||
+        e.key === EMAIL_KEY ||
+        e.key === EXP_KEY ||
+        e.key === STATUS_KEY
+      ) {
         setState(readState())
       }
     }
@@ -48,43 +66,87 @@ export function useAuth() {
     return () => window.removeEventListener("storage", onStorage)
   }, [])
 
+  /**
+   * 登录。返回 LoginResponse 让调用方根据 status 决定跳转：
+   *  - status === "pending" → 跳 /auth/set-password（前端会从 sessionStorage 取 activation_token）
+   *  - status === "active"  → 跳 /mail
+   */
   const login = useCallback(async (email: string, password: string) => {
-    const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1"}/auth/login`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-        credentials: "include",
-      }
-    )
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      const message = data?.message || data?.error_description || data?.error || "登录失败"
-      throw new ApiError(res.status === 401 ? "AUTH_FAILED" : "HTTP_4XX", message, res.status, data)
+    const res = await authApi.login({ email, password })
+    if (res.status === "pending") {
+      // pending：把 activation_token 存到 sessionStorage（页面刷新即失活，符合预期）
+      window.sessionStorage.setItem("slm_activation_token", res.activation_token)
+      window.sessionStorage.setItem("slm_pending_email", res.email)
+      return res
     }
-    const token: string = data.access_token
-    const expiresIn: number = data.expires_in ?? 86400
-    const exp = Date.now() + expiresIn * 1000
-    setToken(token)
-    window.localStorage.setItem(EMAIL_KEY, email)
+    // active
+    const exp = Date.now() + res.expires_in * 1000
+    setToken(res.access_token)
+    window.localStorage.setItem(EMAIL_KEY, res.email)
     window.localStorage.setItem(EXP_KEY, String(exp))
-    setState({ token, email, expiresAt: exp })
-    return data
+    window.localStorage.setItem(STATUS_KEY, "active")
+    setState({
+      token: res.access_token,
+      email: res.email,
+      status: "active",
+      expiresAt: exp,
+    })
+    return res
   }, [])
 
-  const logout = useCallback(() => {
+  /**
+   * 完成激活（设置 webmail 密码）。成功后将状态切到 active。
+   */
+  const activate = useCallback(
+    async (activationToken: string, newPassword: string) => {
+      const res = await authApi.activate({
+        activation_token: activationToken,
+        new_password: newPassword,
+      })
+      const exp = Date.now() + res.expires_in * 1000
+      setToken(res.access_token)
+      window.localStorage.setItem(EMAIL_KEY, res.email)
+      window.localStorage.setItem(EXP_KEY, String(exp))
+      window.localStorage.setItem(STATUS_KEY, "active")
+      // 清掉 pending 临时态
+      window.sessionStorage.removeItem("slm_activation_token")
+      window.sessionStorage.removeItem("slm_pending_email")
+      setState({
+        token: res.access_token,
+        email: res.email,
+        status: "active",
+        expiresAt: exp,
+      })
+      return res
+    },
+    []
+  )
+
+  const logout = useCallback(async () => {
+    try {
+      await authApi.logout()
+    } catch {
+      /* 即使后端失败也要清前端状态 */
+    }
     setToken(null)
     window.localStorage.removeItem(EMAIL_KEY)
     window.localStorage.removeItem(EXP_KEY)
-    setState({ token: null, email: null, expiresAt: null })
+    window.localStorage.removeItem(STATUS_KEY)
+    window.sessionStorage.removeItem("slm_activation_token")
+    window.sessionStorage.removeItem("slm_pending_email")
+    setState({ token: null, email: null, status: null, expiresAt: null })
   }, [])
 
   return {
     ...state,
     hydrated,
-    isAuthenticated: hydrated && state.token !== null,
+    isAuthenticated: hydrated && state.token !== null && state.status === "active",
+    needsActivation: hydrated && state.status === "pending",
     login,
+    activate,
     logout,
   }
 }
+
+// 让 ApiError 可以从这里直接导出（调用方少一次 import）
+export { ApiError }

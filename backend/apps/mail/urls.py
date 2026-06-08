@@ -1,17 +1,36 @@
 """
-邮件服务路由注册
+邮件模块路由注册
 """
 
 from django.urls import path
-from .views import DomainListView, InboxView, MailDetailView, SendMailView, SentMailView, SyncMailView, DraftsView, JunkMailView
+
+from .views import (
+    AttachmentDownloadView,
+    EmailContentView,
+    EmailDetailView,
+    EmailFlagView,
+    EmailMoveView,
+    EmailReadView,
+    FolderEmailListView,
+    FolderListView,
+    SendMailView,
+    SyncMailView,
+)
 
 urlpatterns = [
-    path("domains", DomainListView.as_view(), name="mail_domains"),
-    path("inbox", InboxView.as_view(), name="mail_inbox"),
-    path("sent", SentMailView.as_view(), name="mail_sent"),
-    path("drafts", DraftsView.as_view(), name="mail_drafts"),
-    path("junk", JunkMailView.as_view(), name="mail_junk"),
+    # 文件夹
+    path("folders", FolderListView.as_view(), name="mail_folders"),
+    path("folders/<int:folder_id>/emails", FolderEmailListView.as_view(), name="mail_folder_emails"),
+
+    # 邮件
+    path("emails/<int:email_id>", EmailDetailView.as_view(), name="mail_email_detail"),
+    path("emails/<int:email_id>/content", EmailContentView.as_view(), name="mail_email_content"),
+    path("emails/<int:email_id>/attachments/<int:attachment_id>", AttachmentDownloadView.as_view(), name="mail_attachment_download"),
+    path("emails/<int:email_id>/read", EmailReadView.as_view(), name="mail_email_read"),
+    path("emails/<int:email_id>/flag", EmailFlagView.as_view(), name="mail_email_flag"),
+    path("emails/<int:email_id>/move", EmailMoveView.as_view(), name="mail_email_move"),
+
+    # 发送 / 同步
     path("send", SendMailView.as_view(), name="mail_send"),
     path("sync", SyncMailView.as_view(), name="mail_sync"),
-    path("<str:msg_id>", MailDetailView.as_view(), name="mail_detail"),
 ]
