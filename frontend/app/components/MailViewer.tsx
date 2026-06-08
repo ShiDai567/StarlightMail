@@ -1,5 +1,7 @@
 "use client"
 
+import { useEffect, useMemo, useState } from "react"
+import DOMPurify from "dompurify"
 import { motion } from "motion/react"
 import {
   Star,
@@ -12,6 +14,9 @@ import {
   Paperclip,
   DownloadSimple,
   ArrowLeft,
+  ArrowsClockwise,
+  Code,
+  TextT,
 } from "@phosphor-icons/react"
 import type { Email } from "../data"
 import { labels } from "../data"
@@ -20,9 +25,33 @@ interface Props {
   email: Email
   onStar: (id: string) => void
   onBack?: () => void
+  loading?: boolean
+  loadError?: string | null
 }
 
-export function MailViewer({ email, onStar, onBack }: Props) {
+type BodyMode = "html" | "text"
+
+export function MailViewer({ email, onStar, onBack, loading, loadError }: Props) {
+  // 默认 HTML；若没有 HTML，则自动退化为 text
+  const initialMode: BodyMode = email.bodyHtml && hasHtmlContent(email.bodyHtml) ? "html" : "text"
+  const [mode, setMode] = useState<BodyMode>(initialMode)
+
+  // 切换邮件时重置模式
+  useEffect(() => {
+    setMode(initialMode)
+  }, [email.id, initialMode])
+
+  const sanitizedHtml = useMemo(() => {
+    if (!email.bodyHtml || !hasHtmlContent(email.bodyHtml)) return ""
+    return DOMPurify.sanitize(email.bodyHtml, {
+      USE_PROFILES: { html: true },
+      ADD_ATTR: ["target", "rel"],
+    })
+  }, [email.bodyHtml])
+
+  const hasHtml = sanitizedHtml.length > 0
+  const hasText = (email.bodyText && email.bodyText.length > 0) || (email.body && email.body.length > 0)
+
   return (
     <div className="px-5 md:px-12 lg:px-16 py-6 md:py-12 max-w-[820px] mx-auto">
       {/* Top toolbar */}
@@ -66,7 +95,7 @@ export function MailViewer({ email, onStar, onBack }: Props) {
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-        className="text-display text-[clamp(1.5rem,3.6vw,2.625rem)] leading-[1.15] tracking-[-0.025em] text-b UTC mb-6 md:mb-8"
+        className="text-display text-[clamp(1.5rem,3.6vw,2.625rem)] leading-[1.15] tracking-[-0.025em] text-bone mb-6 md:mb-8"
       >
         {email.subject}
       </motion.h1>
@@ -92,35 +121,79 @@ export function MailViewer({ email, onStar, onBack }: Props) {
               <div className="text-display italic font-light text-bone text-[0.9375rem] md:text-[1.0625rem] leading-tight">
                 {email.from.name}
               </div>
-              <div className="text-mono-cosmic text-bone/35 mt-0.5 text-[12px] md:text-[13px]">
-                {email.from.email}
-              </div>
+              {email.from.email && (
+                <div className="text-mono-cosmic text-bone/35 mt-0.5 text-[12px] md:text-[13px]">
+                  {email.from.email}
+                </div>
+              )}
             </div>
             <div className="text-mono-cosmic text-bone/35 text-right text-[12px] md:text-[13px]">
               {email.date}
             </div>
           </div>
-          <div className="mt-2 text-[11px] md:text-[12.5px] text-bone/45">
-            收件人 <span className="text-bone/65">{email.to}</span>
-          </div>
+          {email.to && (
+            <div className="mt-2 text-[11px] md:text-[12.5px] text-bone/45">
+              收件人 <span className="text-bone/65">{email.to}</span>
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="editorial-divider mb-6 md:mb-8" />
+      <div className="editorial-divider mb-5 md:mb-6" />
+
+      {/* Body mode toggle */}
+      {(hasHtml || hasText) && (
+        <div className="flex items-center justify-between mb-5">
+          <div className="inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.02] p-0.5">
+            <ModeButton
+              active={mode === "html"}
+              disabled={!hasHtml}
+              onClick={() => setMode("html")}
+              icon={<Code size={12} weight={mode === "html" ? "bold" : "light"} />}
+              label="HTML"
+            />
+            <ModeButton
+              active={mode === "text"}
+              disabled={!hasText}
+              onClick={() => setMode("text")}
+              icon={<TextT size={12} weight={mode === "text" ? "bold" : "light"} />}
+              label="纯文本"
+            />
+          </div>
+          {mode === "html" && hasHtml && (
+            <span className="text-mono-cosmic text-bone/30 hidden md:inline">
+              已净化渲染
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Body */}
-      <div className="space-y-4 md:space-y-5">
-        {email.body.map((p, i) => (
-          <p
-            key={i}
-            className="text-bone/80 text-[14px] md:text-[15px] leading-[1.7] md:leading-[1.78] font-light"
-          >
-            {p}
-          </p>
-        ))}
-      </div>
+      {loadError ? (
+        <div className="rounded-xl border border-starlight/25 bg-starlight/[0.04] p-5 text-[13px] text-bone/70 leading-[1.7] font-light">
+          {loadError}
+        </div>
+      ) : !hasHtml && !hasText ? (
+        loading ? (
+          <div className="space-y-4">
+            <div className="h-3.5 w-full bg-white/[0.04] rounded animate-pulse" />
+            <div className="h-3.5 w-11/12 bg-white/[0.04] rounded animate-pulse" />
+            <div className="h-3.5 w-10/12 bg-white/[0.04] rounded animate-pulse" />
+            <div className="flex items-center gap-2 text-mono-cosmic text-bone/35 mt-2">
+              <ArrowsClockwise size={11} weight="light" className="animate-spin" />
+              <span>正在取信 ……</span>
+            </div>
+          </div>
+        ) : (
+          <p className="text-bone/45 text-[13.5px] font-light italic">（此信无正文）</p>
+        )
+      ) : mode === "html" && hasHtml ? (
+        <HtmlBody html={sanitizedHtml} />
+      ) : (
+        <TextBody paragraphs={email.body} text={email.bodyText} loading={loading} />
+      )}
 
-      {/* Embedded card */}
+      {/* Embedded card — 仅 mock 数据兼容（后端不返回 .card 字段） */}
       {email.card === "sky-report" && <SkyReportCard />}
       {email.card === "salon-invite" && <SalonInviteCard />}
       {email.card === "expedition" && <ExpeditionCard />}
@@ -175,6 +248,114 @@ export function MailViewer({ email, onStar, onBack }: Props) {
   )
 }
 
+// ─── 子组件 ───────────────────────────────────────────────────
+
+function ModeButton({
+  active,
+  disabled,
+  onClick,
+  icon,
+  label,
+}: {
+  active: boolean
+  disabled?: boolean
+  onClick: () => void
+  icon: React.ReactNode
+  label: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-pressed={active}
+      className={`relative inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[11.5px] tracking-wide transition-all duration-500 ${
+        active
+          ? "bg-starlight/15 text-starlight"
+          : "text-bone/50 hover:text-bone/80"
+      } ${disabled ? "opacity-30 cursor-not-allowed" : ""}`}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  )
+}
+
+/**
+ * HTML 正文渲染。
+ * - 净化后用 dangerouslySetInnerHTML 注入
+ * - 用 .email-html 包裹，应用 cosm 主题字体与配色
+ * - 链接统一在新标签打开并补全 rel
+ *   （DOMPurify 配置允许 target/rel，由下面的 effect 补全）
+ */
+function HtmlBody({ html }: { html: string }) {
+  useEffect(() => {
+    // 给所有 <a> 强制 target=_blank + rel=noopener noreferrer
+    const root = document.querySelector<HTMLDivElement>("[data-email-html-root]")
+    if (!root) return
+    const links = root.querySelectorAll<HTMLAnchorElement>("a[href]")
+    links.forEach((a) => {
+      a.setAttribute("target", "_blank")
+      a.setAttribute("rel", "noopener noreferrer")
+    })
+  }, [html])
+
+  return (
+    <div
+      data-email-html-root
+      className="email-html text-bone/80 text-[14px] md:text-[15px] leading-[1.7] md:leading-[1.78] font-light"
+      // 已通过 DOMPurify 净化
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  )
+}
+
+function TextBody({
+  paragraphs,
+  text,
+  loading,
+}: {
+  paragraphs: string[]
+  text?: string
+  loading?: boolean
+}) {
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <div className="h-3.5 w-full bg-white/[0.04] rounded animate-pulse" />
+        <div className="h-3.5 w-11/12 bg-white/[0.04] rounded animate-pulse" />
+        <div className="h-3.5 w-10/12 bg-white/[0.04] rounded animate-pulse" />
+        <div className="h-3.5 w-9/12 bg-white/[0.04] rounded animate-pulse" />
+        <div className="flex items-center gap-2 text-mono-cosmic text-bone/35 mt-2">
+          <ArrowsClockwise size={11} weight="light" className="animate-spin" />
+          <span>正在取信 ……</span>
+        </div>
+      </div>
+    )
+  }
+
+  const list =
+    paragraphs && paragraphs.length > 0
+      ? paragraphs
+      : (text ?? "").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+
+  if (list.length === 0) {
+    return <p className="text-bone/45 text-[13.5px] font-light italic">（此信无正文）</p>
+  }
+  return (
+    <div className="space-y-4 md:space-y-5">
+      {list.map((p, i) => (
+        <p
+          key={i}
+          className="text-bone/80 text-[14px] md:text-[15px] leading-[1.7] md:leading-[1.78] font-light whitespace-pre-wrap"
+        >
+          {p}
+        </p>
+      ))}
+    </div>
+  )
+}
+
 function ToolbarButton({
   Icon,
   label,
@@ -191,6 +372,17 @@ function ToolbarButton({
     </button>
   )
 }
+
+// ─── 辅助 ─────────────────────────────────────────────────────
+
+function hasHtmlContent(html: string): boolean {
+  // 至少包含一个常见的 HTML 标签才算 HTML
+  return /<\s*(p|div|br|table|ul|ol|h[1-6]|blockquote|a|img|span|html|body|font|td|tr|th|li|strong|em|b|i|u|pre|code|hr|section|article|header|footer|main)\b/i.test(
+    html
+  )
+}
+
+// ─── 旧版 mock 内嵌卡片（保留兼容 data.ts） ───────────────────
 
 function SkyReportCard() {
   return (

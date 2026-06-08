@@ -1,0 +1,174 @@
+/**
+ * 基础 fetch 客户端。
+ *
+ * 职责：
+ *  1. 统一 baseURL（从 NEXT_PUBLIC_API_BASE_URL / NEXT_PUBLIC_OAUTH_BASE_URL 读取）
+ *  2. 自动注入 Bearer Token（从 localStorage.slm_token 读）
+ *  3. 统一错误：抛 ApiError（code + message）
+ *  4. 超时（AbortController，默认 15s）
+ */
+
+const API_BASE = (() => {
+  if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_BASE_URL) {
+    return process.env.NEXT_PUBLIC_API_BASE_URL.replace(/\/$/, "")
+  }
+  return "http://localhost:8000/api/v1"
+})()
+
+const OAUTH_BASE = (() => {
+  if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_OAUTH_BASE_URL) {
+    return process.env.NEXT_PUBLIC_OAUTH_BASE_URL.replace(/\/$/, "")
+  }
+  return "http://localhost:8000/oauth"
+})()
+
+const TOKEN_KEY = "slm_token"
+
+export type ApiErrorCode =
+  | "NETWORK"
+  | "TIMEOUT"
+  | "INVALID_JSON"
+  | "AUTH_FAILED"
+  | "INVALID_TOKEN"
+  | "FORBIDDEN"
+  | "NOT_FOUND"
+  | "HTTP_4XX"
+  | "HTTP_5XX"
+  | "UNKNOWN"
+
+export class ApiError extends Error {
+  code: ApiErrorCode
+  status: number
+  payload: unknown
+
+  constructor(code: ApiErrorCode, message: string, status: number, payload?: unknown) {
+    super(message)
+    this.name = "ApiError"
+    this.code = code
+    this.status = status
+    this.payload = payload
+  }
+}
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null
+  return window.localStorage.getItem(TOKEN_KEY)
+}
+
+export function setToken(token: string | null) {
+  if (typeof window === "undefined") return
+  if (token) {
+    window.localStorage.setItem(TOKEN_KEY, token)
+  } else {
+    window.localStorage.removeItem(TOKEN_KEY)
+  }
+}
+
+interface RequestOptions {
+  method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH"
+  body?: unknown
+  query?: Record<string, string | number | boolean | undefined>
+  /** 覆盖默认 base，OAuth 端点用 */
+  base?: "api" | "oauth"
+  /** 是否注入 Bearer Token，OAuth token 端点不需要 */
+  withAuth?: boolean
+  /** 超时毫秒，默认 15s */
+  timeoutMs?: number
+  /** 额外请求头（覆盖默认） */
+  headers?: Record<string, string>
+}
+
+function buildUrl(base: string, path: string, query?: RequestOptions["query"]): string {
+  const url = path.startsWith("http") ? new URL(path) : new URL(base + (path.startsWith("/") ? path : `/${path}`))
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
+      if (v === undefined || v === null) continue
+      url.searchParams.set(k, String(v))
+    }
+  }
+  return url.toString()
+}
+
+export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
+  const {
+    method = "GET",
+    body,
+    query,
+    base = "api",
+    withAuth = true,
+    timeoutMs = 15000,
+    headers: extraHeaders,
+  } = opts
+
+  const url = buildUrl(base === "oauth" ? OAUTH_BASE : API_BASE, path, query)
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...(extraHeaders ?? {}),
+  }
+  if (body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json"
+  if (withAuth && !headers["Authorization"]) {
+    const t = getToken()
+    if (t) headers["Authorization"] = `Bearer ${t}`
+  }
+
+  let res: Response
+  try {
+    res = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      credentials: "include",
+      signal: controller.signal,
+    })
+  } catch (e) {
+    window.clearTimeout(timer)
+    if ((e as Error).name === "AbortError") {
+      throw new ApiError("TIMEOUT", "请求超时", 0)
+    }
+    throw new ApiError("NETWORK", "网络连接失败", 0)
+  }
+  window.clearTimeout(timer)
+
+  // 204 No Content
+  if (res.status === 204) return undefined as T
+
+  let payload: unknown = null
+  const text = await res.text()
+  if (text) {
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      throw new ApiError("INVALID_JSON", "响应格式错误", res.status, text)
+    }
+  }
+
+  if (!res.ok) {
+    const obj = (payload ?? {}) as { error?: string; message?: string; error_description?: string }
+    const code = mapStatusToCode(res.status, obj.error)
+    const message = obj.message || obj.error_description || obj.error || `请求失败 (${res.status})`
+    if (res.status === 401) setToken(null)
+    throw new ApiError(code, message, res.status, payload)
+  }
+
+  return payload as T
+}
+
+function mapStatusToCode(status: number, errorCode?: string): ApiErrorCode {
+  if (status === 401) {
+    if (errorCode === "invalid_client" || errorCode === "invalid_grant") return "AUTH_FAILED"
+    return "INVALID_TOKEN"
+  }
+  if (status === 403) return "FORBIDDEN"
+  if (status === 404) return "NOT_FOUND"
+  if (status >= 500) return "HTTP_5XX"
+  return "HTTP_4XX"
+}
+
+export const apiConfig = {
+  apiBase: API_BASE,
+  oauthBase: OAUTH_BASE,
+  tokenKey: TOKEN_KEY,
+}

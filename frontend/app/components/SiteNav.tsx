@@ -6,10 +6,10 @@ import { motion } from "motion/react"
 import { PenNib } from "@phosphor-icons/react"
 
 const links = [
-  { label: "特性", href: "#features" },
-  { label: "理念", href: "#manifesto" },
-  { label: "定价", href: "#pricing" },
-  { label: "视野", href: "#field" },
+  { label: "特性", href: "/#features" },
+  { label: "理念", href: "/#manifesto" },
+  { label: "定价", href: "/#pricing" },
+  { label: "视野", href: "/#field" },
 ]
 
 export function SiteNav() {
@@ -64,6 +64,13 @@ export function SiteNav() {
 
         <div className="flex-1" />
 
+        <Link
+          href="/oauth"
+          className="hidden sm:inline-flex text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-500 tracking-wide"
+        >
+          凭证台
+        </Link>
+        <span className="hidden sm:inline text-bone/15">·</span>
         <Link
           href="/auth/login"
           className="hidden sm:inline-flex text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-500 tracking-wide"

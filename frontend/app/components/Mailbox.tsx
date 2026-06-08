@@ -1,59 +1,59 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { useRouter } from "next/navigation"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
-import { emails as allEmails, type Email, type FolderId, type LabelId } from "../data"
+import { ArrowsClockwise } from "@phosphor-icons/react"
+import type { Email, FolderId, LabelId } from "../data"
 import { MailTopbar } from "./MailTopbar"
 import { MailSidebar } from "./MailSidebar"
 import { MailList } from "./MailList"
 import { MailViewer } from "./MailViewer"
 import { ComposeView } from "./ComposeView"
+import { useAuth } from "@/hooks/useAuth"
+import { useMailbox } from "@/hooks/useMailbox"
+import { useEmailDetail } from "@/hooks/useEmailDetail"
 
 type RightPane = "viewer" | "compose"
 type MobileView = "list" | "viewer"
 
 export function Mailbox() {
   const reduce = useReducedMotion()
-  const [folder, setFolder] = useState<FolderId>("inbox")
+  const router = useRouter()
+  const { isAuthenticated, hydrated } = useAuth()
+  const mailbox = useMailbox()
   const [activeLabel, setActiveLabel] = useState<LabelId | null>(null)
   const [filter, setFilter] = useState<"all" | "unread" | "starred">("all")
   const [query, setQuery] = useState("")
-  const [selectedId, setSelectedId] = useState<string>("m-001")
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [pane, setPane] = useState<RightPane>("viewer")
-  const [emails, setEmails] = useState<Email[]>(allEmails)
   const [mobileView, setMobileView] = useState<MobileView>("list")
 
-  const counts: { inbox: number; starred: number; drafts: number } = useMemo(() => {
-    const c = { inbox: 0, starred: 0, drafts: 0 }
-    for (const e of emails) {
-      if (e.unread && e.folder === "inbox") c.inbox++
-      if (e.starred) c.starred++
-      if (e.folder === "drafts") c.drafts++
+  // 未登录保护
+  useEffect(() => {
+    if (hydrated && !isAuthenticated) {
+      router.replace("/auth/login")
     }
-    return c
-  }, [emails])
+  }, [hydrated, isAuthenticated, router])
 
-  const visible = useMemo(() => {
-    let list = emails
+  // 切文件夹时清空选中（避免新文件夹中残留上次的邮件）
+  useEffect(() => {
+    setSelectedId(null)
+  }, [mailbox.folder])
 
-    if (folder === "starred") {
+  const visible = useMemo<Email[]>(() => {
+    let list: Email[] = mailbox.emails
+
+    if (mailbox.folder === "starred") {
       list = list.filter((e) => e.starred)
-    } else if (folder === "archive") {
+    } else if (mailbox.folder === "archive") {
       list = list.filter((e) => e.folder === "archive")
-    } else if (folder === "trash") {
+    } else if (mailbox.folder === "trash") {
       list = list.filter((e) => e.folder === "trash")
-    } else if (folder === "sent") {
-      list = list.filter((e) => e.folder === "sent")
-    } else if (folder === "drafts") {
-      list = list.filter((e) => e.folder === "drafts")
-    } else {
-      list = list.filter((e) => e.folder === "inbox")
     }
+    // 其余文件夹（inbox/sent/drafts/junk）后端已按 folder 过滤
 
-    if (activeLabel) {
-      list = list.filter((e) => e.labels.includes(activeLabel))
-    }
-
+    if (activeLabel) list = list.filter((e) => e.labels.includes(activeLabel))
     if (filter === "unread") list = list.filter((e) => e.unread)
     if (filter === "starred") list = list.filter((e) => e.starred)
 
@@ -63,36 +63,56 @@ export function Mailbox() {
         (e) =>
           e.subject.toLowerCase().includes(q) ||
           e.from.name.toLowerCase().includes(q) ||
+          e.from.email.toLowerCase().includes(q) ||
           e.preview.toLowerCase().includes(q) ||
-          e.body.some((p) => p.toLowerCase().includes(q)),
+          e.body.some((p) => p.toLowerCase().includes(q))
       )
     }
-
     return list
-  }, [emails, folder, activeLabel, filter, query])
+  }, [mailbox.emails, mailbox.folder, activeLabel, filter, query])
 
-  const selected = useMemo(
-    () => visible.find((e) => e.id === selectedId) ?? emails.find((e) => e.id === selectedId) ?? null,
-    [visible, selectedId, emails],
+  const summarySelected = useMemo(
+    () => visible.find((e) => e.id === selectedId) ?? null,
+    [visible, selectedId]
   )
 
-  const markRead = (id: string) => {
-    setEmails((prev) => prev.map((e) => (e.id === id ? { ...e, unread: false } : e)))
-  }
+  // 详情：选中后拉正文
+  const { email: detailed, loading: detailLoading, error: detailError } = useEmailDetail(
+    selectedId,
+    mailbox.folder
+  )
 
-  const toggleStar = (id: string) => {
-    setEmails((prev) => prev.map((e) => (e.id === id ? { ...e, starred: !e.starred } : e)))
-  }
+  const selected: Email | null = useMemo(() => {
+    if (!summarySelected) return null
+    if (detailed && detailed.id === summarySelected.id) {
+      return {
+        ...summarySelected,
+        body: detailed.body,
+        to: detailed.to || summarySelected.to,
+      }
+    }
+    return summarySelected
+  }, [summarySelected, detailed])
+
+  const counts: { inbox: number; starred: number; drafts: number } = useMemo(() => {
+    const c = { inbox: 0, starred: 0, drafts: 0 }
+    for (const e of mailbox.emails) {
+      if (e.unread && e.folder === "inbox") c.inbox++
+      if (e.starred) c.starred++
+      if (e.folder === "drafts") c.drafts++
+    }
+    return c
+  }, [mailbox.emails])
 
   const onSelect = (id: string) => {
     setSelectedId(id)
-    markRead(id)
+    mailbox.markRead(id)
     setPane("viewer")
     setMobileView("viewer")
   }
 
   const switchFolder = (next: FolderId) => {
-    setFolder(next)
+    mailbox.setFolder(next)
     setActiveLabel(null)
     setFilter("all")
     setMobileView("list")
@@ -100,12 +120,16 @@ export function Mailbox() {
 
   const switchLabel = (id: LabelId | null) => {
     setActiveLabel(id)
-    if (id) setFolder("inbox")
+    if (id) mailbox.setFolder("inbox")
     setMobileView("list")
   }
 
   const toggleCompose = () => {
     setPane((p) => (p === "compose" ? "viewer" : "compose"))
+  }
+
+  if (!hydrated || !isAuthenticated) {
+    return <MailGate />
   }
 
   return (
@@ -115,15 +139,34 @@ export function Mailbox() {
         onQuery={setQuery}
         onCompose={toggleCompose}
         composing={pane === "compose"}
+        onSync={mailbox.sync}
+        syncing={mailbox.syncing}
       />
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[260px_350px_1fr] xl:grid-cols-[280px_400px_1fr] 2xl:grid-cols-[280px_440px_1fr]" style={{ gridTemplateRows: "minmax(0, 1fr)" }}>
+      {mailbox.error && (
+        <div className="px-5 md:px-8 py-2.5 border-b border-starlight/20 bg-starlight/[0.04] text-[12px] text-bone/70 flex items-center gap-3">
+          <span className="w-1.5 h-1.5 rounded-full bg-starlight" />
+          <span className="flex-1">{mailbox.error}</span>
+          <button
+            onClick={mailbox.refresh}
+            className="inline-flex items-center gap-1.5 text-bone/55 hover:text-bone transition-colors duration-500"
+          >
+            <ArrowsClockwise size={12} weight="light" />
+            <span>重试</span>
+          </button>
+        </div>
+      )}
+
+      <div
+        className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[260px_350px_1fr] xl:grid-cols-[280px_400px_1fr] 2xl:grid-cols-[280px_440px_1fr]"
+        style={{ gridTemplateRows: "minmax(0, 1fr)" }}
+      >
         <div className="hidden md:block">
           <MailSidebar
-            folder={folder}
+            folder={mailbox.folder}
             activeLabel={activeLabel}
             counts={counts}
-            emails={emails}
+            emails={mailbox.emails}
             onFolder={switchFolder}
             onLabel={switchLabel}
             onCompose={toggleCompose}
@@ -138,16 +181,29 @@ export function Mailbox() {
             filter={filter}
             onFilter={setFilter}
             onSelect={onSelect}
-            onStar={toggleStar}
-            folder={folder}
+            onStar={mailbox.toggleStar}
+            folder={mailbox.folder}
             activeLabel={activeLabel}
+            loading={mailbox.loading}
+            onRefresh={mailbox.refresh}
           />
         </div>
 
-        <div className={`relative min-w-0 border-l border-white/[0.06] bg-void/30 backdrop-blur-sm ${mobileView === "viewer" ? "flex" : "hidden md:flex"} flex-col h-full`}>
+        <div
+          className={`relative min-w-0 border-l border-white/[0.06] bg-void/30 backdrop-blur-sm ${
+            mobileView === "viewer" ? "flex" : "hidden md:flex"
+          } flex-col h-full`}
+        >
           <AnimatePresence mode="wait" initial={false}>
             {pane === "compose" ? (
-              <ComposeView key="compose" onClose={() => setPane("viewer")} />
+              <ComposeView
+                key="compose"
+                onClose={() => setPane("viewer")}
+                onSent={() => {
+                  // 发送后不切换文件夹，仅提示；如在 sent 文件夹则可顺手刷新
+                  if (mailbox.folder === "sent") mailbox.refresh()
+                }}
+              />
             ) : selected ? (
               <motion.div
                 key={selected.id}
@@ -157,10 +213,16 @@ export function Mailbox() {
                 transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
                 className="h-full overflow-y-auto"
               >
-                <MailViewer email={selected} onStar={toggleStar} onBack={() => setMobileView("list")} />
+                <MailViewer
+                  email={selected}
+                  onStar={mailbox.toggleStar}
+                  onBack={() => setMobileView("list")}
+                  loading={detailLoading}
+                  loadError={detailError}
+                />
               </motion.div>
             ) : (
-              <EmptyPane key="empty" folder={folder} />
+              <EmptyPane key="empty" folder={mailbox.folder} loading={mailbox.loading} />
             )}
           </AnimatePresence>
         </div>
@@ -168,21 +230,73 @@ export function Mailbox() {
 
       {/* Mobile Bottom Navigation */}
       <div className="md:hidden flex-shrink-0 h-14 bg-void/60 backdrop-blur-xl border-t border-white/[0.06] flex items-center justify-around px-2">
-        <MobileNavButton active={mobileView === "list"} onClick={() => setMobileView("list")} icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>} label="列表" />
-        <MobileNavButton active={mobileView === "viewer" && !!selectedId} onClick={() => selectedId && setMobileView("viewer")} icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16v16H4z"/><path d="M4 8h16"/></svg>} label="阅读" disabled={!selected} />
-        <MobileNavButton active={false} onClick={toggleCompose} icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14"/></svg>} label="写信" />
-        <MobileNavButton active={false} onClick={() => {}} icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18M3 6h18M3 18h18"/></svg>} label="菜单" />
+        <MobileNavButton
+          active={mobileView === "list"}
+          onClick={() => setMobileView("list")}
+          icon={
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />
+            </svg>
+          }
+          label="列表"
+        />
+        <MobileNavButton
+          active={mobileView === "viewer" && !!selectedId}
+          onClick={() => selectedId && setMobileView("viewer")}
+          icon={
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 4h16v16H4z" />
+              <path d="M4 8h16" />
+            </svg>
+          }
+          label="阅读"
+          disabled={!selected}
+        />
+        <MobileNavButton
+          active={false}
+          onClick={toggleCompose}
+          icon={
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          }
+          label="写信"
+        />
+        <MobileNavButton
+          active={false}
+          onClick={() => {}}
+          icon={
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 12h18M3 6h18M3 18h18" />
+            </svg>
+          }
+          label="菜单"
+        />
       </div>
     </div>
   )
 }
 
-function MobileNavButton({ active, onClick, icon, label, disabled }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; disabled?: boolean }) {
+function MobileNavButton({
+  active,
+  onClick,
+  icon,
+  label,
+  disabled,
+}: {
+  active: boolean
+  onClick: () => void
+  icon: React.ReactNode
+  label: string
+  disabled?: boolean
+}) {
   return (
-    <button 
-      onClick={onClick} 
-      disabled={disabled} 
-      className={`flex flex-col items-center justify-center gap-0.5 w-16 h-full transition-colors duration-300 ${active ? "text-starlight" : "text-bone/50"} ${disabled ? "opacity-30 cursor-not-allowed" : ""}`}
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`flex flex-col items-center justify-center gap-0.5 w-16 h-full transition-colors duration-300 ${
+        active ? "text-starlight" : "text-bone/50"
+      } ${disabled ? "opacity-30 cursor-not-allowed" : ""}`}
     >
       {icon}
       <span className="text-[10px] font-medium">{label}</span>
@@ -190,8 +304,27 @@ function MobileNavButton({ active, onClick, icon, label, disabled }: { active: b
   )
 }
 
-function EmptyPane({ folder }: { folder: FolderId }) {
+function MailGate() {
+  return (
+    <div className="h-full flex items-center justify-center text-bone/50 text-[13px]">
+      <span className="inline-flex items-center gap-2">
+        <ArrowsClockwise size={13} weight="light" className="animate-spin text-starlight" />
+        <span>回到信箱 …</span>
+      </span>
+    </div>
+  )
+}
+
+function EmptyPane({ folder, loading }: { folder: FolderId; loading: boolean }) {
   const reduce = useReducedMotion()
+  if (loading) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center px-10 text-center">
+        <ArrowsClockwise size={18} weight="light" className="text-starlight animate-spin mb-4" />
+        <div className="text-display italic font-light text-bone/70 text-lg">取信中</div>
+      </div>
+    )
+  }
   return (
     <motion.div
       key={folder}

@@ -2,9 +2,13 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "motion/react"
-import { Lock, ArrowUpRight, Eye, EyeSlash, CaretDown, Check } from "@phosphor-icons/react"
+import { Lock, ArrowUpRight, Eye, EyeSlash, CaretDown, Check, Warning, ArrowsClockwise } from "@phosphor-icons/react"
 import { Button } from "./Button"
+import { useAuth } from "@/hooks/useAuth"
+import { ApiError } from "@/lib/api"
+import { mailApi } from "@/lib/mailApi"
 
 const domains: { value: string; cap: string; note: string }[] = [
   { value: "nocturne.journal", cap: "nocturne.journal", note: "总刊 · 会员" },
@@ -14,15 +18,76 @@ const domains: { value: string; cap: string; note: string }[] = [
 ]
 
 export function LoginForm() {
+  const router = useRouter()
+  const { login } = useAuth()
   const [username, setUsername] = useState("")
   const [domain, setDomain] = useState(domains[0].value)
   const [openDD, setOpenDD] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [remember, setRemember] = useState(true)
   const [password, setPassword] = useState("")
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<{ code: "AUTH" | "NETWORK" | "OTHER"; message: string } | null>(null)
+  const [remoteDomains, setRemoteDomains] = useState<string[] | null>(null)
 
-  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+  useEffect(() => {
+    // 静默拉取后端支持的域名，失败时静默回落到本地
+    let cancelled = false
+    mailApi
+      .listDomains()
+      .then((res) => {
+        if (cancelled) return
+        const values = (res.domains ?? []).map((d) => d.value).filter(Boolean)
+        if (values.length > 0) {
+          setRemoteDomains(values)
+          setDomain((curr) => (values.includes(curr) ? curr : values[0]))
+        }
+      })
+      .catch(() => {
+        /* 网络失败时仍可登录，不阻塞 */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const allDomains =
+    remoteDomains && remoteDomains.length > 0
+      ? remoteDomains.map((v) => ({
+          value: v,
+          cap: v,
+          note: domains.find((d) => d.value === v)?.note ?? "邮箱",
+        }))
+      : domains
+
+  const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (submitting) return
+    if (!username.trim() || !password) {
+      setError({ code: "OTHER", message: "请填写邮箱用户名与密码" })
+      return
+    }
+    setSubmitting(true)
+    setError(null)
+    try {
+      const email = `${username.trim()}@${domain}`
+      await login(email, password)
+      router.push("/mail")
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.code === "AUTH_FAILED") {
+          setError({ code: "AUTH", message: "邮箱或密码错误" })
+        } else if (e.code === "NETWORK" || e.code === "TIMEOUT") {
+          setError({ code: "NETWORK", message: "无法连接服务器，请稍后重试" })
+        } else {
+          setError({ code: "OTHER", message: e.message })
+        }
+      } else {
+        setError({ code: "OTHER", message: "登录失败，请稍后重试" })
+      }
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -80,12 +145,14 @@ export function LoginForm() {
               onDomain={setDomain}
               open={openDD}
               setOpen={setOpenDD}
+              domains={allDomains}
             />
             <PasswordField
               value={password}
               onChange={setPassword}
               show={showPassword}
               onToggle={() => setShowPassword((v) => !v)}
+              disabled={submitting}
             />
 
             <div className="flex items-center justify-between pt-1">
@@ -127,13 +194,44 @@ export function LoginForm() {
               </a>
             </div>
 
+            <AnimatePresence>
+              {error && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.3 }}
+                  className="flex items-start gap-2.5 px-3.5 py-3 rounded-xl border border-starlight/25 bg-starlight/[0.05]"
+                >
+                  <Warning
+                    size={13}
+                    weight="light"
+                    className="text-starlight flex-shrink-0 mt-0.5"
+                  />
+                  <span className="text-[12.5px] text-bone/75 leading-[1.6] font-light">
+                    {error.message}
+                  </span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             <Button
               type="submit"
               variant="primary"
               size="lg"
+              disabled={submitting}
               className="w-full mt-3"
+              leading={
+                submitting ? (
+                  <ArrowsClockwise
+                    size={14}
+                    weight="light"
+                    className="relative z-10 animate-spin"
+                  />
+                ) : undefined
+              }
             >
-              登录 · 进入信箱
+              {submitting ? "正在入席" : "登录 · 进入信箱"}
             </Button>
           </form>
 
@@ -164,6 +262,7 @@ function UsernameField({
   onDomain,
   open,
   setOpen,
+  domains,
 }: {
   username: string
   onUsername: (v: string) => void
@@ -171,6 +270,7 @@ function UsernameField({
   onDomain: (v: string) => void
   open: boolean
   setOpen: (v: boolean) => void
+  domains: { value: string; cap: string; note: string }[]
 }) {
   const wrapRef = useRef<HTMLDivElement>(null)
 
@@ -192,7 +292,7 @@ function UsernameField({
     }
   }, [open, setOpen])
 
-  const current = domains.find((d) => d.value === domain)!
+  const current = domains.find((d) => d.value === domain) ?? domains[0]
 
   return (
     <div>
@@ -290,18 +390,20 @@ function PasswordField({
   onChange,
   show,
   onToggle,
+  disabled,
 }: {
   value: string
   onChange: (v: string) => void
   show: boolean
   onToggle: () => void
+  disabled?: boolean
 }) {
   return (
     <div>
       <label className="block text-mono-cosmic text-bone/40 mb-2.5">
         密码
       </label>
-      <div className="group relative h-12 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/40 focus-within:bg-white/[0.04] transition-all duration-500">
+      <div className={`group relative h-12 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/40 focus-within:bg-white/[0.04] transition-all duration-500 ${disabled ? "opacity-60" : ""}`}>
         <Lock
           size={14}
           weight="light"
@@ -313,13 +415,15 @@ function PasswordField({
           onChange={(e) => onChange(e.target.value)}
           placeholder="••••••••"
           autoComplete="current-password"
-          className="w-full h-full pl-11 pr-11 bg-transparent text-[14px] text-bone placeholder:text-bone/30 focus:outline-none font-light"
+          disabled={disabled}
+          className="w-full h-full pl-11 pr-11 bg-transparent text-[14px] text-bone placeholder:text-bone/30 focus:outline-none font-light disabled:cursor-not-allowed"
         />
         <button
           type="button"
           onClick={onToggle}
+          disabled={disabled}
           aria-label={show ? "隐藏密码" : "显示密码"}
-          className="absolute right-4 top-1/2 -translate-y-1/2 text-bone/40 hover:text-starlight transition-colors duration-500"
+          className="absolute right-4 top-1/2 -translate-y-1/2 text-bone/40 hover:text-starlight transition-colors duration-500 disabled:opacity-50"
         >
           {show ? <EyeSlash size={14} weight="light" /> : <Eye size={14} weight="light" />}
         </button>

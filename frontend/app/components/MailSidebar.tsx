@@ -11,6 +11,7 @@ import {
   File,
   PenNib,
   X,
+  ShieldSlash,
 } from "@phosphor-icons/react"
 import type { Email, FolderId, LabelId } from "../data"
 import { labels } from "../data"
@@ -31,6 +32,7 @@ const folders: { id: FolderId; name: string; Icon: typeof Archive }[] = [
   { id: "starred", name: "已加星标", Icon: Star },
   { id: "sent", name: "已发送", Icon: PaperPlaneTilt },
   { id: "drafts", name: "草稿", Icon: PencilSimpleLine },
+  { id: "junk", name: "垃圾邮件", Icon: ShieldSlash },
   { id: "archive", name: "归档", Icon: Archive },
   { id: "trash", name: "废纸篓", Icon: Trash },
 ]

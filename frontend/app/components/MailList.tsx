@@ -1,19 +1,21 @@
 "use client"
 
 import { motion } from "motion/react"
-import { Star, Paperclip } from "@phosphor-icons/react"
+import { Star, Paperclip, ArrowsClockwise } from "@phosphor-icons/react"
 import type { Email, FolderId, LabelId } from "../data"
 import { labels } from "../data"
 
 interface Props {
   items: Email[]
-  selectedId: string
+  selectedId: string | null
   filter: "all" | "unread" | "starred"
   onFilter: (f: "all" | "unread" | "starred") => void
   onSelect: (id: string) => void
   onStar: (id: string) => void
   folder: FolderId
   activeLabel: LabelId | null
+  loading?: boolean
+  onRefresh?: () => void
 }
 
 const folderTitle: Record<FolderId, string> = {
@@ -21,6 +23,7 @@ const folderTitle: Record<FolderId, string> = {
   starred: "已加星标",
   sent: "已发送",
   drafts: "草稿",
+  junk: "垃圾邮件",
   archive: "归档",
   trash: "废纸篓",
 }
@@ -34,6 +37,8 @@ export function MailList({
   onStar,
   folder,
   activeLabel,
+  loading = false,
+  onRefresh,
 }: Props) {
   const heading = activeLabel
     ? labels[activeLabel].name
@@ -44,12 +49,34 @@ export function MailList({
       {/* Heading */}
       <div className="px-4 md:px-6 pt-5 md:pt-6 pb-3 md:pb-4 flex-shrink-0">
         <div className="flex items-baseline justify-between mb-4 md:mb-5">
-          <h2 className="text-display text-2xl md:text-3xl md:text-[2rem] text-bone tracking-tight leading-none">
-            {heading}
-          </h2>
-          <span className="text-mono-cosmic text-bone/30 text-[13px] md:text-base">
-            {String(items.length).padStart(2, "0")} 封
-          </span>
+          <div className="flex items-center gap-3 min-w-0">
+            <h2 className="text-display text-2xl md:text-3xl md:text-[2rem] text-bone tracking-tight leading-none truncate">
+              {heading}
+            </h2>
+            {loading && (
+              <ArrowsClockwise
+                size={13}
+                weight="light"
+                className="text-starlight/80 animate-spin flex-shrink-0"
+                aria-label="加载中"
+              />
+            )}
+          </div>
+          <div className="flex items-center gap-3 flex-shrink-0">
+            {onRefresh && !loading && (
+              <button
+                onClick={onRefresh}
+                className="text-bone/30 hover:text-bone/70 transition-colors duration-500"
+                aria-label="刷新"
+                title="刷新"
+              >
+                <ArrowsClockwise size={12} weight="light" />
+              </button>
+            )}
+            <span className="text-mono-cosmic text-bone/30 text-[13px] md:text-base">
+              {String(items.length).padStart(2, "0")} 封
+            </span>
+          </div>
         </div>
 
         {/* Tabs */}
@@ -81,7 +108,9 @@ export function MailList({
 
       {/* List */}
       <div className="flex-1 overflow-y-auto pb-2">
-        {items.length === 0 ? (
+        {loading && items.length === 0 ? (
+          <SkeletonList />
+        ) : items.length === 0 ? (
           <div className="px-6 py-20 text-center">
             <div className="text-display italic font-light text-bone/60 text-lg mb-2">
               没有邮件。
@@ -106,6 +135,43 @@ export function MailList({
         )}
       </div>
     </section>
+  )
+}
+
+function SkeletonList() {
+  return (
+    <ul>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <li
+          key={i}
+          className="px-4 md:px-6 py-3.5 md:py-4 border-b border-white/[0.04]"
+        >
+          <div className="flex items-start gap-3.5">
+            <div className="w-8 h-8 md:w-9 md:h-9 rounded-full bg-white/[0.04] animate-pulse" />
+            <div className="flex-1 space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <div
+                  className="h-3 w-24 bg-white/[0.05] rounded animate-pulse"
+                  style={{ animationDelay: `${i * 40}ms` }}
+                />
+                <div
+                  className="h-2.5 w-10 bg-white/[0.04] rounded animate-pulse"
+                  style={{ animationDelay: `${i * 40}ms` }}
+                />
+              </div>
+              <div
+                className="h-3 w-3/4 bg-white/[0.05] rounded animate-pulse"
+                style={{ animationDelay: `${i * 40 + 20}ms` }}
+              />
+              <div
+                className="h-2.5 w-2/3 bg-white/[0.04] rounded animate-pulse"
+                style={{ animationDelay: `${i * 40 + 40}ms` }}
+              />
+            </div>
+          </div>
+        </li>
+      ))}
+    </ul>
   )
 }
 

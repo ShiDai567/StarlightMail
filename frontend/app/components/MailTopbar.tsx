@@ -2,16 +2,18 @@
 
 import Link from "next/link"
 import { motion, useReducedMotion } from "motion/react"
-import { MagnifyingGlass, Bell, PenNib } from "@phosphor-icons/react"
+import { MagnifyingGlass, Bell, PenNib, ArrowsClockwise } from "@phosphor-icons/react"
 
 interface Props {
   query: string
   onQuery: (v: string) => void
   onCompose: () => void
   composing: boolean
+  onSync?: () => void
+  syncing?: boolean
 }
 
-export function MailTopbar({ query, onQuery, onCompose, composing }: Props) {
+export function MailTopbar({ query, onQuery, onCompose, composing, onSync, syncing }: Props) {
   const reduce = useReducedMotion()
   return (
     <motion.header
@@ -60,6 +62,21 @@ export function MailTopbar({ query, onQuery, onCompose, composing }: Props) {
 
         {/* Right cluster */}
         <div className="flex items-center gap-1.5">
+          {onSync && (
+            <button
+              onClick={onSync}
+              disabled={syncing}
+              aria-label="同步"
+              className="w-9 h-9 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 hover:text-bone hover:border-white/[0.16] hover:bg-white/[0.04] transition-all duration-500 flex items-center justify-center disabled:opacity-50"
+            >
+              <ArrowsClockwise
+                size={15}
+                weight="light"
+                className={syncing ? "animate-spin" : ""}
+              />
+            </button>
+          )}
+
           <button
             onClick={onCompose}
             aria-pressed={composing}

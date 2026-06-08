@@ -23,6 +23,7 @@ const cols: { title: string; items: { label: string; href: string }[] }[] = [
     title: "会员",
     items: [
       { label: "登录", href: "/auth/login" },
+      { label: "凭证台", href: "/oauth" },
       { label: "申请入会", href: "#" },
       { label: "客席提名", href: "#" },
       { label: "联系编辑", href: "mailto:editor@nocturne.journal" },

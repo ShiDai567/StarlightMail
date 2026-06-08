@@ -36,6 +36,7 @@ interface ButtonProps {
   onClick?: () => void
   type?: "button" | "submit"
   ariaLabel?: string
+  disabled?: boolean
 }
 
 export function Button({
@@ -49,9 +50,10 @@ export function Button({
   onClick,
   type = "button",
   ariaLabel,
+  disabled = false,
 }: ButtonProps) {
   const v = variantClass[variant]
-  const cls = `group relative inline-flex items-center justify-center gap-2.5 rounded-full font-medium tracking-wide overflow-hidden transition-all duration-500 hover:scale-[1.02] active:scale-[0.98] ${sizeClass[size]} ${v.base} ${className}`
+  const cls = `group relative inline-flex items-center justify-center gap-2.5 rounded-full font-medium tracking-wide overflow-hidden transition-all duration-500 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-40 disabled:hover:scale-100 disabled:pointer-events-none ${sizeClass[size]} ${v.base} ${className}`
 
   const inner = (
     <>
@@ -68,7 +70,7 @@ export function Button({
           {trailing}
         </span>
       )}
-      {v.hover && (
+      {v.hover && !disabled && (
         <span
           aria-hidden
           className={`absolute inset-0 ${v.hover} translate-y-full group-hover:translate-y-0 transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]`}
@@ -79,7 +81,13 @@ export function Button({
 
   if (href !== undefined) {
     return (
-      <Link href={href} className={cls} aria-label={ariaLabel}>
+      <Link
+        href={disabled ? "#" : href}
+        className={cls}
+        aria-label={ariaLabel}
+        aria-disabled={disabled}
+        tabIndex={disabled ? -1 : undefined}
+      >
         {inner}
       </Link>
     )
@@ -90,6 +98,7 @@ export function Button({
       onClick={onClick}
       className={cls}
       aria-label={ariaLabel}
+      disabled={disabled}
     >
       {inner}
     </button>
