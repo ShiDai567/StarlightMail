@@ -134,6 +134,13 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
                 is_active=True,
             )
             logger.info("Created pending user %s", email_normalized)
+
+            # 预创建 5 个标准文件夹占位，确保前端侧边栏立即可见
+            try:
+                from apps.mail.services import IMAPMailService
+                IMAPMailService._ensure_default_folders(user)
+            except Exception as e:
+                logger.warning("Failed to pre-create default folders: %s", e)
         elif user.status == User.STATUS_DISABLED or not user.is_active:
             raise AccountDisabled("account_disabled", "账号已被禁用")
 

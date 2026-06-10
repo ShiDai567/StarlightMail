@@ -19,6 +19,7 @@ from __future__ import annotations
 import email as emaillib
 import imaplib
 import logging
+import re
 import smtplib
 import threading
 import time
@@ -267,17 +268,25 @@ class IMAPMailService:
     @staticmethod
     def bootstrap_for_user(user: User, password: str) -> int:
         """
-        首次登录：探测所有常见文件夹 → 写入 mail_folders → 拉所有邮件。
+        首次登录：
+          1. 预创建 5 个标准文件夹占位（侧边栏立即可见）
+          2. 探测真实 IMAP 文件夹
+          3. 对探测到的文件夹回填 path + uid_validity + uid_next 并拉邮件
         返回新入库邮件数。
         """
+        # 1. 预占位
+        IMAPMailService._ensure_default_folders(user)
+
         conn = IMAPConnectionPool.get_connection(user.email_address, password)
         try:
-            # 1. 探测文件夹
+            # 2. 探测
             folder_specs = IMAPMailService._probe_folders(conn)
 
-            # 2. 同步每个文件夹
+            # 3. 同步每个找到的文件夹
             total_new = 0
             for kind, path in folder_specs.items():
+                # 探测到真实路径：把默认占位记录的 path 改成真实路径
+                MailFolder.objects.filter(user=user, kind=kind).update(path=path)
                 total_new += IMAPMailService._sync_folder_full(
                     user=user, password=password,
                     kind=kind, path=path,
@@ -373,6 +382,36 @@ class IMAPMailService:
 
     # ── 文件夹探测 ───────────────────────────────────────────────
 
+    # 标准文件夹预占位（登录时立即写入 DB，确保侧边栏至少有 5 个固定入口）
+    DEFAULT_FOLDERS: List[Tuple[str, str, str]] = [
+        (MailFolder.KIND_INBOX, "INBOX", "收件箱"),
+        (MailFolder.KIND_SENT, "Sent", "已发送"),
+        (MailFolder.KIND_DRAFTS, "Drafts", "草稿箱"),
+        (MailFolder.KIND_JUNK, "Junk", "垃圾邮件"),
+        (MailFolder.KIND_TRASH, "Trash", "已删除"),
+    ]
+
+    @staticmethod
+    def _ensure_default_folders(user: User) -> List[MailFolder]:
+        """
+        预创建 5 个标准文件夹占位记录（idempotent）。
+        即使 IMAP 探测没找到，也保证前端侧边栏始终有 5 个固定入口。
+        真实 path / uid_validity / uid_next 会在后续 IMAP 探测后回填。
+        """
+        result: List[MailFolder] = []
+        for kind, path, name in IMAPMailService.DEFAULT_FOLDERS:
+            folder, _ = MailFolder.objects.update_or_create(
+                user=user, kind=kind,
+                defaults={
+                    "path": path,
+                    "name": name,
+                    "uid_validity": 0,
+                    "uid_next": 1,
+                },
+            )
+            result.append(folder)
+        return result
+
     @staticmethod
     def _probe_folders(conn: imaplib.IMAP4) -> Dict[str, str]:
         """
@@ -389,10 +428,19 @@ class IMAPMailService:
 
     @staticmethod
     def _test_folder(conn: imaplib.IMAP4, folder: str) -> bool:
+        """
+        用 SELECT 命令试探文件夹是否存在且可访问。
+        成功 SELECT 后立刻 CLOSE，不影响后续操作。
+        注意：CLOSE 会清掉当前选中状态，因此调用方应在调用之间
+        重新 SELECT，或使用 _select_and_get_state 拿到状态。
+        """
         try:
             status, _ = conn.select(folder)
             if status == "OK":
-                conn.close()
+                try:
+                    conn.close()
+                except Exception:
+                    pass
                 return True
         except Exception:
             pass
@@ -411,20 +459,19 @@ class IMAPMailService:
         """拉取整个文件夹的邮件，本地 DB 写入。返回新入库数。"""
         conn = IMAPConnectionPool.get_connection(user.email_address, password)
         try:
-            status, data = conn.select(path)
-            if status != "OK":
+            # SELECT 并立即拿到 UIDVALIDITY/UIDNEXT（共用 _select_and_get_state）
+            ok, uid_validity, uid_next = IMAPMailService._select_and_get_state(conn, path)
+            if not ok:
                 return 0
-
-            uid_validity, uid_next = IMAPMailService._read_uid_state(conn)
             if uid_validity == 0:
-                logger.warning("Could not read UIDVALIDITY for %s", path)
-                return 0
+                # 兜底：服务器没返回 UIDVALIDITY 也允许同步，但同步游标会重置
+                logger.info(
+                    "UIDVALIDITY unavailable for %s; proceeding with uid_validity=0",
+                    path,
+                )
 
             status, data = conn.uid("SEARCH", None, "ALL")
             if status != "OK" or not data or not data[0]:
-                return 0
-            uid_list = [u.decode() for u in data[0].split()]
-            if not uid_list:
                 # 即使空也要写 folder 记录（保持前端可见）
                 MailFolder.objects.update_or_create(
                     user=user, path=path,
@@ -438,6 +485,8 @@ class IMAPMailService:
                 )
                 return 0
 
+            uid_list = [u.decode() for u in data[0].split()]
+
             folder, _ = MailFolder.objects.update_or_create(
                 user=user, path=path,
                 defaults={
@@ -448,6 +497,9 @@ class IMAPMailService:
                     "last_synced_at": dj_tz.now(),
                 },
             )
+
+            if not uid_list:
+                return 0
 
             return IMAPMailService._fetch_and_store(
                 user, conn, folder, uid_list, full=True,
@@ -466,14 +518,18 @@ class IMAPMailService:
     ) -> int:
         conn = IMAPConnectionPool.get_connection(user.email_address, password)
         try:
-            status, data = conn.select(folder.path)
-            if status != "OK":
+            ok, uid_validity, uid_next = IMAPMailService._select_and_get_state(
+                conn, folder.path,
+            )
+            if not ok:
                 return 0
 
-            uid_validity, uid_next = IMAPMailService._read_uid_state(conn)
-
             # UIDVALIDITY 变化 → 本地缓存失效 → 触发全量
-            if uid_validity != 0 and folder.uid_validity != 0 and uid_validity != folder.uid_validity:
+            if (
+                uid_validity != 0
+                and folder.uid_validity != 0
+                and uid_validity != folder.uid_validity
+            ):
                 logger.warning(
                     "UIDVALIDITY changed for %s (%d -> %d); re-syncing",
                     folder.path, folder.uid_validity, uid_validity,
@@ -725,28 +781,81 @@ class IMAPMailService:
     # ── UIDVALIDITY / UIDNEXT ─────────────────────────────────────
 
     @staticmethod
-    def _read_uid_state(conn: imaplib.IMAP4) -> Tuple[int, int]:
-        """SELECT 后读取 UIDVALIDITY / UIDNEXT。"""
-        # imaplib 没有直接 getter，用 status 命令
+    def _select_and_get_state(
+        conn: imaplib.IMAP4, folder: str,
+    ) -> Tuple[bool, int, int]:
+        """
+        SELECT 一个文件夹并立即读取 UIDVALIDITY / UIDNEXT。
+        成功 SELECT 后保持选中状态（不 close），由调用方决定是否 close。
+        返回 (success, uid_validity, uid_next)。
+        """
         try:
-            mailbox = getattr(conn, "mailbox", None) or ""
-            if not mailbox:
-                return 0, 1
-            status, data = conn.status(mailbox, "(UIDVALIDITY UIDNEXT)")
-            if status != "OK" or not data or not data[0]:
-                return 0, 1
-            text = data[0].decode() if isinstance(data[0], bytes) else data[0]
-            uid_validity = 0
-            uid_next = 1
-            for part in text.split():
-                if part.startswith("UIDVALIDITY"):
-                    uid_validity = int(part.split(")")[0].split("(", 1)[-1]) if "(" in part else int(part.split(")")[0].split("(", 1)[-1])
-                if part.startswith("UIDNEXT"):
-                    uid_next = int(part.split(")")[0].split("(", 1)[-1])
-            return uid_validity, uid_next
+            status, _ = conn.select(folder)
+            if status != "OK":
+                return False, 0, 1
+            uv, un = IMAPMailService._extract_uid_state(conn)
+            return True, uv, un
         except Exception as e:
-            logger.debug("read_uid_state failed: %s", e)
-            return 0, 1
+            logger.debug("select_and_get_state(%s) failed: %s", folder, e)
+            return False, 0, 1
+
+    @staticmethod
+    def _extract_uid_state(conn: imaplib.IMAP4) -> Tuple[int, int]:
+        """
+        从 imaplib 内部的 untagged_responses 解析 UIDVALIDITY / UIDNEXT。
+        兼容两种 imaplib 版本：
+          - 老版本：键是 b'OK'，值是 [b'[UIDVALIDITY 12345] ...', b'[UIDNEXT 100] ...']
+          - 新版本：键直接是 b'UIDVALIDITY' / b'UIDNEXT'，值是 [b'12345']
+        """
+        uid_validity = 0
+        uid_next = 1
+        try:
+            responses = getattr(conn, "untagged_responses", {}) or {}
+
+            # 模式 A：直接顶层 key
+            for key in (b"UIDVALIDITY", "UIDVALIDITY"):
+                vals = responses.get(key)
+                if vals:
+                    try:
+                        last = vals[-1]
+                        uid_validity = int(last.decode() if isinstance(last, bytes) else last)
+                        break
+                    except (ValueError, TypeError):
+                        pass
+            for key in (b"UIDNEXT", "UIDNEXT"):
+                vals = responses.get(key)
+                if vals:
+                    try:
+                        last = vals[-1]
+                        uid_next = int(last.decode() if isinstance(last, bytes) else last)
+                        break
+                    except (ValueError, TypeError):
+                        pass
+
+            # 模式 B：兜底从 OK 响应里 regex
+            if uid_validity == 0 or uid_next == 1:
+                oks = responses.get(b"OK", []) or responses.get("OK", []) or []
+                for line in oks:
+                    s = line.decode("utf-8", errors="replace") if isinstance(line, bytes) else str(line)
+                    if uid_validity == 0:
+                        m = re.search(r"UIDVALIDITY\s+(\d+)", s)
+                        if m:
+                            uid_validity = int(m.group(1))
+                    if uid_next == 1:
+                        m = re.search(r"UIDNEXT\s+(\d+)", s)
+                        if m:
+                            uid_next = int(m.group(1))
+        except Exception as e:
+            logger.debug("_extract_uid_state failed: %s", e)
+        return uid_validity, uid_next
+
+    @staticmethod
+    def _read_uid_state(conn: imaplib.IMAP4) -> Tuple[int, int]:
+        """
+        兼容旧接口。直接委托给 _extract_uid_state。
+        调用前提：conn 当前已处于「已 SELECT」状态。
+        """
+        return IMAPMailService._extract_uid_state(conn)
 
     # ── APPEND to Sent（发送后落库） ─────────────────────────────
 
