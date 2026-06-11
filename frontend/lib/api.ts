@@ -186,3 +186,91 @@ export const apiConfig = {
   oauthBase: OAUTH_BASE,
   tokenKey: TOKEN_KEY,
 }
+
+// ---------------------------------------------------------------------------
+// 媒体文件 URL 拼接
+// ---------------------------------------------------------------------------
+
+const MEDIA_BASE = (() => {
+  if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_MEDIA_BASE_URL) {
+    return process.env.NEXT_PUBLIC_MEDIA_BASE_URL.replace(/\/$/, "")
+  }
+  return ""
+})()
+
+/** 将数据库中的相对路径拼接为完整 URL */
+export function mediaUrl(relativePath: string): string {
+  if (!relativePath) return ""
+  if (relativePath.startsWith("http")) return relativePath
+  return `${MEDIA_BASE}/${relativePath.replace(/^\//, "")}`
+}
+
+// ---------------------------------------------------------------------------
+// FormData 上传（头像等文件上传场景）
+// ---------------------------------------------------------------------------
+
+export async function requestUpload<T = unknown>(
+  path: string,
+  formData: FormData,
+  opts: Omit<RequestOptions, "body"> = {}
+): Promise<T> {
+  const {
+    base = "api",
+    withAuth = true,
+    timeoutMs = 30000,
+    headers: extraHeaders,
+  } = opts
+
+  const url = buildUrl(base === "oauth" ? OAUTH_BASE : API_BASE, path)
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+
+  const headers: Record<string, string> = {
+    ...(extraHeaders ?? {}),
+  }
+  // 不设置 Content-Type，让浏览器自动设置 multipart boundary
+  if (withAuth && !headers["Authorization"]) {
+    const t = getToken()
+    if (t) headers["Authorization"] = `Bearer ${t}`
+  }
+
+  let res: Response
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: formData,
+      credentials: "include",
+      signal: controller.signal,
+    })
+  } catch (e) {
+    window.clearTimeout(timer)
+    if ((e as Error).name === "AbortError") {
+      throw new ApiError("TIMEOUT", "请求超时", 0)
+    }
+    throw new ApiError("NETWORK", "网络连接失败", 0)
+  }
+  window.clearTimeout(timer)
+
+  if (res.status === 204) return undefined as T
+
+  let payload: unknown = null
+  const text = await res.text()
+  if (text) {
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      throw new ApiError("INVALID_JSON", "响应格式错误", res.status, text)
+    }
+  }
+
+  if (!res.ok) {
+    const obj = (payload ?? {}) as { error?: string; message?: string; error_description?: string }
+    const code = mapStatusToCode(res.status, obj.error)
+    const message = obj.message || obj.error_description || obj.error || `请求失败 (${res.status})`
+    if (res.status === 401) setToken(null)
+    throw new ApiError(code, message, res.status, payload)
+  }
+
+  return payload as T
+}

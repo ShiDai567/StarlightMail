@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { motion, useReducedMotion } from "motion/react"
 import { MagnifyingGlass, Bell, PenNib, ArrowsClockwise } from "@phosphor-icons/react"
+import { mediaUrl } from "@/lib/api"
 
 interface Props {
   query: string
@@ -11,9 +12,12 @@ interface Props {
   composing: boolean
   onSync?: () => void
   syncing?: boolean
+  onSettings?: () => void
+  avatarUrl?: string
+  nickname?: string
 }
 
-export function MailTopbar({ query, onQuery, onCompose, composing, onSync, syncing }: Props) {
+export function MailTopbar({ query, onQuery, onCompose, composing, onSync, syncing, onSettings, avatarUrl, nickname }: Props) {
   const reduce = useReducedMotion()
   return (
     <motion.header
@@ -102,7 +106,7 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
             </IconButton>
           </div>
 
-          <Avatar />
+          <Avatar onClick={onSettings} avatarUrl={avatarUrl} nickname={nickname} />
         </div>
       </div>
     </motion.header>
@@ -123,19 +127,41 @@ function IconButton({
   )
 }
 
-function Avatar() {
+function Avatar({ onClick, avatarUrl, nickname }: { onClick?: () => void; avatarUrl?: string; nickname?: string }) {
+  const initials = (() => {
+    const name = nickname || "?"
+    const cleaned = name.replace(/[「」『』《》（）()<>"']/g, "").trim()
+    if (!cleaned) return "?"
+    if (/[一-龥]/.test(cleaned)) {
+      return (cleaned[0] + (cleaned.length > 1 ? cleaned[cleaned.length - 1] : "")).toUpperCase()
+    }
+    const parts = cleaned.split(/\s+/).filter(Boolean)
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+  })()
+
   return (
-    <button className="ml-0 md:ml-2 relative w-9 h-9 rounded-full overflow-hidden border border-starlight/30 group">
-      <span
-        className="absolute inset-0"
-        style={{
-          background:
-            "linear-gradient(135deg, #1a1428 0%, #0F0F22 50%, #0A0A1A 100%)",
-        }}
-      />
-      <span className="absolute inset-0 flex items-center justify-center text-display italic font-light text-bone/80 text-[13px]">
-        YO
-      </span>
+    <button onClick={onClick} className="ml-0 md:ml-2 relative w-9 h-9 rounded-full overflow-hidden border border-starlight/30 group">
+      {avatarUrl ? (
+        <img
+          src={mediaUrl(avatarUrl)}
+          alt="头像"
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <>
+          <span
+            className="absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(135deg, #1a1428 0%, #0F0F22 50%, #0A0A1A 100%)",
+            }}
+          />
+          <span className="absolute inset-0 flex items-center justify-center text-display italic font-light text-bone/80 text-[13px]">
+            {initials}
+          </span>
+        </>
+      )}
       <span className="absolute inset-0 border border-transparent group-hover:border-starlight/50 rounded-full transition-colors duration-500" />
     </button>
   )

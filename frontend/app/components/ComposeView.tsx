@@ -5,7 +5,6 @@ import { motion, useReducedMotion } from "motion/react"
 import { PaperPlaneTilt, X, Paperclip, TextT, Warning, ArrowsClockwise } from "@phosphor-icons/react"
 import { mailApi } from "@/lib/mailApi"
 import { ApiError } from "@/lib/api"
-import { useAuth } from "@/hooks/useAuth"
 
 interface Props {
   onClose: () => void
@@ -14,7 +13,6 @@ interface Props {
 
 export function ComposeView({ onClose, onSent }: Props) {
   const reduce = useReducedMotion()
-  const { email: fromEmail } = useAuth()
   const [to, setTo] = useState("")
   const [subject, setSubject] = useState("")
   const [body, setBody] = useState("")
@@ -146,14 +144,8 @@ export function ComposeView({ onClose, onSent }: Props) {
           style={{ fontWeight: 300 }}
         />
 
-        {/* 发件人 / 收件人 */}
+        {/* 收件人 */}
         <div className="space-y-3 mb-6">
-          <Field
-            label="发件人"
-            value={fromEmail ?? "you@starlightmail.app"}
-            readOnly
-            mono
-          />
           <Field
             label="收件人"
             value={to}

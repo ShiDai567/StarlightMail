@@ -6,6 +6,10 @@
   POST /api/v1/auth/activate         设置 webmail 密码（pending → active）
   POST /api/v1/auth/logout           登出
   GET  /api/v1/auth/me               当前会话信息
+  GET  /api/v1/auth/profile          获取用户资料
+  PUT  /api/v1/auth/profile          更新用户资料（昵称）
+  POST /api/v1/auth/avatar           上传头像
+  POST /api/v1/auth/password         修改密码
 """
 
 from __future__ import annotations
@@ -13,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 
+from django.contrib.auth.hashers import check_password, make_password
 from django.http import JsonResponse
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
@@ -197,3 +202,120 @@ class MeView(View):
             "status": resolved.user.status,
             "is_activated": resolved.user.is_activated,
         })
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/auth/profile · PUT /api/v1/auth/profile
+# ---------------------------------------------------------------------------
+
+@method_decorator(csrf_exempt, name="dispatch")
+class ProfileView(View):
+    def get(self, request):
+        resolved = resolve_bearer_token(request.headers.get("Authorization", ""))
+        if resolved is None:
+            return _err("unauthorized", "登录已过期", 401)
+        user = resolved.user
+        return JsonResponse({
+            "email": user.email_address,
+            "nickname": user.nickname,
+            "avatar_url": user.avatar_url,
+            "status": user.status,
+            "is_activated": user.is_activated,
+            "created_at": user.created_at.isoformat() if user.created_at else None,
+        })
+
+    def put(self, request):
+        resolved = resolve_bearer_token(request.headers.get("Authorization", ""))
+        if resolved is None:
+            return _err("unauthorized", "登录已过期", 401)
+        try:
+            data = json.loads(request.body or b"{}")
+        except json.JSONDecodeError:
+            return _err("invalid_json", "请求体不是合法 JSON", 400)
+
+        nickname = (data.get("nickname") or "").strip()
+        if len(nickname) > 64:
+            return _err("invalid_nickname", "昵称不能超过 64 个字符", 400)
+
+        user = resolved.user
+        user.nickname = nickname
+        user.save(update_fields=["nickname"])
+        return JsonResponse({
+            "ok": True,
+            "nickname": user.nickname,
+            "display_name": user.display_name,
+        })
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/auth/avatar
+# ---------------------------------------------------------------------------
+
+@method_decorator(csrf_exempt, name="dispatch")
+class AvatarView(View):
+    def post(self, request):
+        resolved = resolve_bearer_token(request.headers.get("Authorization", ""))
+        if resolved is None:
+            return _err("unauthorized", "登录已过期", 401)
+
+        avatar_file = request.FILES.get("avatar")
+        if avatar_file is None:
+            return _err("missing_file", "请上传头像文件", 400)
+
+        # 校验文件类型
+        allowed_types = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+        if avatar_file.content_type not in allowed_types:
+            return _err("invalid_type", "仅支持 JPEG、PNG、WebP、GIF 格式", 400)
+
+        # 校验文件大小（5MB）
+        if avatar_file.size > 5 * 1024 * 1024:
+            return _err("file_too_large", "头像文件不能超过 5MB", 400)
+
+        user = resolved.user
+        # 删除旧头像
+        if user.avatar:
+            user.avatar.delete(save=False)
+
+        user.avatar = avatar_file
+        user.save(update_fields=["avatar"])
+        return JsonResponse({
+            "ok": True,
+            "avatar_url": user.avatar_url,
+        })
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/auth/password
+# ---------------------------------------------------------------------------
+
+@method_decorator(csrf_exempt, name="dispatch")
+class PasswordView(View):
+    def post(self, request):
+        resolved = resolve_bearer_token(request.headers.get("Authorization", ""))
+        if resolved is None:
+            return _err("unauthorized", "登录已过期", 401)
+
+        try:
+            data = json.loads(request.body or b"{}")
+        except json.JSONDecodeError:
+            return _err("invalid_json", "请求体不是合法 JSON", 400)
+
+        old_password = data.get("old_password") or ""
+        new_password = data.get("new_password") or ""
+
+        if not old_password or not new_password:
+            return _err("missing_fields", "请填写当前密码和新密码", 400)
+
+        if len(new_password) < 8:
+            return _err("weak_password", "新密码长度至少 8 位", 400)
+
+        user = resolved.user
+        if not user.webmail_password_hash:
+            return _err("no_password", "账号尚未设置密码", 400)
+
+        if not check_password(old_password, user.webmail_password_hash):
+            return _err("wrong_password", "当前密码不正确", 400)
+
+        user.webmail_password_hash = make_password(new_password)
+        user.save(update_fields=["webmail_password_hash"])
+        return JsonResponse({"ok": True})

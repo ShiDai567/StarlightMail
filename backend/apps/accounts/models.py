@@ -27,6 +27,12 @@ from django.db import models
 from django.utils import timezone
 
 
+def avatar_upload_path(instance, filename):
+    """头像上传路径: avatar/<user_id>/<uuid>.png"""
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "png"
+    return f"avatar/{instance.id}/{uuid.uuid4().hex}.{ext}"
+
+
 # ---------------------------------------------------------------------------
 # User
 # ---------------------------------------------------------------------------
@@ -99,6 +105,21 @@ class User(models.Model):
         help_text="软启用开关，禁用后任何 token 校验均失败",
     )
 
+    nickname = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        verbose_name="昵称",
+        help_text="用户自定义昵称，为空时显示邮箱前缀",
+    )
+
+    avatar = models.ImageField(
+        upload_to=avatar_upload_path,
+        blank=True,
+        verbose_name="头像",
+        help_text="用户头像图片",
+    )
+
     class Meta:
         db_table = "users"
         verbose_name = "用户"
@@ -139,7 +160,8 @@ class User(models.Model):
 
     @property
     def display_name(self) -> str:
-        # 向后兼容 oauth2 / admin。新 schema 用 email 本地部分做展示
+        if self.nickname:
+            return self.nickname
         return self.email_address
 
     @display_name.setter
@@ -148,6 +170,8 @@ class User(models.Model):
 
     @property
     def avatar_url(self) -> str:
+        if self.avatar:
+            return self.avatar.name
         return ""
 
     @avatar_url.setter

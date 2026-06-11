@@ -383,7 +383,7 @@ class EmailMoveView(View):
     """
     POST /api/v1/mail/emails/<id>/move
     Body: { "kind": "trash" | "archive" | "inbox" }
-    注意：仅修改本地 folder 关联；如需同步到 IMAP 服务器 COPY/DELETE 留作扩展。
+    先同步到 IMAP 服务器（COPY + STORE \\Deleted + EXPUNGE），成功后更新本地。
     """
 
     VALID_KINDS = {"trash", "archive", "inbox", "junk"}
@@ -410,6 +410,16 @@ class EmailMoveView(View):
         target = MailFolder.objects.filter(user=auth.user, kind=kind).first()
         if target is None:
             return _err("folder_not_found", f"没有类型为 {kind} 的文件夹", 404)
+
+        imap_ok = IMAPMailService.move_email(
+            user=auth.user,
+            password=auth.imap_password,
+            msg_uid=email_obj.msg_uid,
+            source_path=email_obj.folder.path,
+            target_path=target.path,
+        )
+        if not imap_ok:
+            return _err("imap_move_failed", "服务器端移动失败，请重试", 502)
 
         email_obj.folder = target
         email_obj.save(update_fields=["folder"])

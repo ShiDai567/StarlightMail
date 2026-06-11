@@ -33,7 +33,7 @@
  *  Attachment    { id, filename, content_type, file_size, content_id }
  */
 
-import { request } from "./api"
+import { request, requestUpload } from "./api"
 import type { Email, FolderId } from "@/app/data"
 
 // ---------------------------------------------------------------------------
@@ -161,6 +161,36 @@ export const authApi = {
     return request<{ email: string; status: string; is_activated: boolean }>(
       "/auth/me"
     )
+  },
+  getProfile() {
+    return request<{
+      email: string
+      nickname: string
+      avatar_url: string
+      status: string
+      is_activated: boolean
+      created_at: string | null
+    }>("/auth/profile")
+  },
+  updateProfile(payload: { nickname: string }) {
+    return request<{ ok: boolean; nickname: string; display_name: string }>(
+      "/auth/profile",
+      { method: "PUT", body: payload }
+    )
+  },
+  uploadAvatar(file: File) {
+    const formData = new FormData()
+    formData.append("avatar", file)
+    return requestUpload<{ ok: boolean; avatar_url: string }>(
+      "/auth/avatar",
+      formData
+    )
+  },
+  changePassword(payload: { old_password: string; new_password: string }) {
+    return request<{ ok: boolean }>("/auth/password", {
+      method: "POST",
+      body: payload,
+    })
   },
 }
 

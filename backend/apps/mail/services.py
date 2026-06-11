@@ -510,6 +510,40 @@ class IMAPMailService:
             except Exception:
                 pass
 
+    # ── IMAP 移动邮件 ────────────────────────────────────────────
+
+    @staticmethod
+    def move_email(
+        user: User,
+        password: str,
+        msg_uid: int,
+        source_path: str,
+        target_path: str,
+    ) -> bool:
+        """
+        IMAP MOVE: COPY → STORE \\Deleted → EXPUNGE
+        将邮件从 source_path 移动到 target_path。
+        返回 True 表示 IMAP 操作成功。
+        """
+        conn = IMAPConnectionPool.get_connection(user.email_address, password)
+        try:
+            conn.select(source_path)
+            status, _ = conn.uid("COPY", str(msg_uid), target_path)
+            if status != "OK":
+                logger.warning("IMAP COPY failed for uid=%s", msg_uid)
+                return False
+            conn.uid("STORE", str(msg_uid), "+FLAGS", "(\\Deleted)")
+            conn.expunge()
+            return True
+        except Exception as e:
+            logger.warning("IMAP move failed uid=%s: %s", msg_uid, e)
+            return False
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
     # ── 单文件夹增量同步 ─────────────────────────────────────────
 
     @staticmethod
@@ -559,6 +593,29 @@ class IMAPMailService:
                 user, conn, folder, uid_list, full=False,
             )
 
+            # 检测服务器端已删除/移动的邮件（孤儿清理）
+            try:
+                status, all_data = conn.uid("SEARCH", "ALL")
+                if status == "OK" and all_data and all_data[0]:
+                    server_uids = set(int(u) for u in all_data[0].split())
+                    local_uids = set(
+                        Email.objects.filter(folder=folder)
+                        .values_list("msg_uid", flat=True)
+                    )
+                    orphan_uids = local_uids - server_uids
+                    if orphan_uids:
+                        logger.info(
+                            "Cleaning %d orphan UIDs from %s: %s",
+                            len(orphan_uids), folder.path, orphan_uids,
+                        )
+                        Email.objects.filter(
+                            folder=folder, msg_uid__in=orphan_uids,
+                        ).delete()
+            except Exception as e:
+                logger.warning(
+                    "Orphan detection failed for %s: %s", folder.path, e,
+                )
+
             folder.uid_next = max(folder.uid_next, uid_next)
             folder.last_synced_at = dj_tz.now()
             folder.unread_count = Email.objects.filter(
@@ -603,6 +660,17 @@ class IMAPMailService:
         for uid in uid_list:
             uid_int = int(uid)
             if uid_int in existing_uids:
+                try:
+                    status, flag_data = conn.uid("FETCH", uid, "(FLAGS)")
+                    if status == "OK" and flag_data and flag_data[0]:
+                        flags_blob = flag_data[0]
+                        is_read = b"\\Seen" in flags_blob if isinstance(flags_blob, bytes) else False
+                        is_flagged = b"\\Flagged" in flags_blob if isinstance(flags_blob, bytes) else False
+                        Email.objects.filter(folder=folder, msg_uid=uid_int).update(
+                            is_read=is_read, is_flagged=is_flagged,
+                        )
+                except Exception:
+                    pass
                 continue
             try:
                 status, msg_data = conn.uid("FETCH", uid, "(RFC822 FLAGS)")

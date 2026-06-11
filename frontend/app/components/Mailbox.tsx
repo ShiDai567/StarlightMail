@@ -10,17 +10,19 @@ import { MailSidebar } from "./MailSidebar"
 import { MailList } from "./MailList"
 import { MailViewer } from "./MailViewer"
 import { ComposeView } from "./ComposeView"
+import { SettingsView } from "./SettingsView"
 import { useAuth } from "@/hooks/useAuth"
 import { useMailbox } from "@/hooks/useMailbox"
 import { useEmailDetail } from "@/hooks/useEmailDetail"
+import { authApi } from "@/lib/mailApi"
 
-type RightPane = "viewer" | "compose"
+type RightPane = "viewer" | "compose" | "settings"
 type MobileView = "list" | "viewer"
 
 export function Mailbox() {
   const reduce = useReducedMotion()
   const router = useRouter()
-  const { isAuthenticated, hydrated } = useAuth()
+  const { isAuthenticated, hydrated, logout } = useAuth()
   const mailbox = useMailbox()
   const [activeLabel, setActiveLabel] = useState<LabelId | null>(null)
   const [filter, setFilter] = useState<"all" | "unread" | "starred">("all")
@@ -28,6 +30,26 @@ export function Mailbox() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [pane, setPane] = useState<RightPane>("viewer")
   const [mobileView, setMobileView] = useState<MobileView>("list")
+  const [avatarUrl, setAvatarUrl] = useState("")
+  const [nickname, setNickname] = useState("")
+
+  // 加载用户资料（头像、昵称）
+  useEffect(() => {
+    if (!isAuthenticated) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const p = await authApi.getProfile()
+        if (!cancelled) {
+          setAvatarUrl(p.avatar_url)
+          setNickname(p.nickname)
+        }
+      } catch {
+        // 静默失败，使用默认头像
+      }
+    })()
+    return () => { cancelled = true }
+  }, [isAuthenticated])
 
   // 未登录保护
   useEffect(() => {
@@ -161,6 +183,9 @@ export function Mailbox() {
         composing={pane === "compose"}
         onSync={mailbox.sync}
         syncing={mailbox.syncing}
+        onSettings={() => setPane("settings")}
+        avatarUrl={avatarUrl}
+        nickname={nickname}
       />
 
       {mailbox.error && (
@@ -178,7 +203,11 @@ export function Mailbox() {
       )}
 
       <div
-        className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[260px_350px_1fr] xl:grid-cols-[280px_400px_1fr] 2xl:grid-cols-[280px_440px_1fr]"
+        className={`flex-1 min-h-0 grid grid-cols-1 ${
+          pane === "compose" || pane === "settings"
+            ? "md:grid-cols-[260px_1fr] xl:grid-cols-[280px_1fr]"
+            : "md:grid-cols-[260px_350px_1fr] xl:grid-cols-[280px_400px_1fr] 2xl:grid-cols-[280px_440px_1fr]"
+        }`}
         style={{ gridTemplateRows: "minmax(0, 1fr)" }}
       >
         <div className="hidden md:block">
@@ -194,7 +223,15 @@ export function Mailbox() {
           />
         </div>
 
-        <div className={`${mobileView === "list" ? "flex" : "hidden md:flex"} flex-col h-full`}>
+        <div
+          className={`flex-col h-full ${
+            pane === "compose" || pane === "settings"
+              ? "hidden"
+              : mobileView === "list"
+                ? "flex md:flex"
+                : "hidden md:flex"
+          }`}
+        >
           <MailList
             items={visible}
             selectedId={selectedId}
@@ -226,6 +263,19 @@ export function Mailbox() {
                 onSent={() => {
                   // 发送后不切换文件夹，仅提示；如在 sent 文件夹则可顺手刷新
                   if (mailbox.folder === "sent") mailbox.refresh()
+                }}
+              />
+            ) : pane === "settings" ? (
+              <SettingsView
+                key="settings"
+                onClose={() => setPane("viewer")}
+                onLogout={async () => {
+                  await logout()
+                  router.replace("/auth/login")
+                }}
+                onProfileUpdate={(data) => {
+                  setAvatarUrl(data.avatar_url)
+                  setNickname(data.nickname)
                 }}
               />
             ) : selected ? (
