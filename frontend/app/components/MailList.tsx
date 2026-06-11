@@ -1,7 +1,13 @@
 "use client"
 
 import { motion } from "motion/react"
-import { Star, Paperclip, ArrowsClockwise } from "@phosphor-icons/react"
+import {
+  Star,
+  Paperclip,
+  ArrowsClockwise,
+  CaretDown,
+} from "@phosphor-icons/react"
+import { useEffect, useRef } from "react"
 import type { Email, FolderId, LabelId } from "../data"
 import { labels } from "../data"
 
@@ -15,7 +21,11 @@ interface Props {
   folder: FolderId
   activeLabel: LabelId | null
   loading?: boolean
+  loadingMore?: boolean
+  hasMore?: boolean
+  total?: number
   onRefresh?: () => void
+  onLoadMore?: () => void
 }
 
 const folderTitle: Record<FolderId, string> = {
@@ -38,11 +48,21 @@ export function MailList({
   folder,
   activeLabel,
   loading = false,
+  loadingMore = false,
+  hasMore = false,
+  total = 0,
   onRefresh,
+  onLoadMore,
 }: Props) {
   const heading = activeLabel
     ? labels[activeLabel].name
     : folderTitle[folder]
+
+  // starred 视图的 total 实际是 inbox total（数据源），与"已加星标"数量含义不同，
+  // 这里统一不展示，避免误导。
+  const showTotal = total > 0 && folder !== "starred"
+  const showProgress = showTotal && total > items.length
+  const scrollRef = useRef<HTMLDivElement | null>(null)
 
   return (
     <section className="relative h-full flex flex-col min-w-0 border-r border-white/[0.06] bg-void/20 backdrop-blur-sm">
@@ -73,8 +93,13 @@ export function MailList({
                 <ArrowsClockwise size={12} weight="light" />
               </button>
             )}
-            <span className="text-mono-cosmic text-bone/30 text-[13px] md:text-base">
-              {String(items.length).padStart(2, "0")} 封
+            <span
+              className="text-mono-cosmic text-bone/30 text-[13px] md:text-base"
+              title={showProgress ? `已加载 ${items.length} / 共 ${total} 封` : undefined}
+            >
+              {showProgress
+                ? `${String(items.length).padStart(2, "0")} / ${String(total).padStart(2, "0")} 封`
+                : `${String(items.length).padStart(2, "0")} 封`}
             </span>
           </div>
         </div>
@@ -107,7 +132,7 @@ export function MailList({
       </div>
 
       {/* List */}
-      <div className="flex-1 overflow-y-auto pb-2">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto pb-2">
         {loading && items.length === 0 ? (
           <SkeletonList />
         ) : items.length === 0 ? (
@@ -120,21 +145,140 @@ export function MailList({
             </p>
           </div>
         ) : (
-          <ul>
-            {items.map((email, i) => (
-              <MailRow
-                key={email.id}
-                email={email}
-                index={i}
-                active={email.id === selectedId}
-                onSelect={() => onSelect(email.id)}
-                onStar={() => onStar(email.id)}
+          <>
+            <ul>
+              {items.map((email, i) => (
+                <MailRow
+                  key={email.id}
+                  email={email}
+                  index={i}
+                  active={email.id === selectedId}
+                  onSelect={() => onSelect(email.id)}
+                  onStar={() => onStar(email.id)}
+                />
+              ))}
+            </ul>
+            {(hasMore || loadingMore) && onLoadMore && (
+              <LoadMore
+                loadingMore={loadingMore}
+                loaded={items.length}
+                total={total}
+                showTotal={showTotal}
+                onLoadMore={onLoadMore}
+                scrollRef={scrollRef}
               />
-            ))}
-          </ul>
+            )}
+          </>
         )}
       </div>
     </section>
+  )
+}
+
+/**
+ * 列表底部分页触发器。
+ * - 进入视口时自动加载下一页（IntersectionObserver）
+ * - 同时暴露一个手动按钮作为兜底
+ * - 用 reqIdRef 风格的回调 ref 避免 onLoadMore 引用变化导致 observer 重建
+ */
+function LoadMore({
+  loadingMore,
+  loaded,
+  total,
+  showTotal,
+  onLoadMore,
+  scrollRef,
+}: {
+  loadingMore: boolean
+  loaded: number
+  total: number
+  showTotal: boolean
+  onLoadMore: () => void
+  scrollRef: React.RefObject<HTMLDivElement | null>
+}) {
+  const triggerRef = useRef<HTMLDivElement | null>(null)
+  const onLoadMoreRef = useRef(onLoadMore)
+  useEffect(() => {
+    onLoadMoreRef.current = onLoadMore
+  }, [onLoadMore])
+
+  useEffect(() => {
+    const el = triggerRef.current
+    const root = scrollRef.current
+    if (!el) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && !loadingMore) {
+          onLoadMoreRef.current()
+        }
+      },
+      {
+        root: root ?? null,
+        // 提前 160px 触发，避免用户滚到底时还要等网络
+        rootMargin: "0px 0px 160px 0px",
+        threshold: 0,
+      }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [loadingMore, scrollRef])
+
+  return (
+    <div
+      ref={triggerRef}
+      data-api="mail.list.load_more"
+      className="relative px-4 md:px-6 py-7 flex flex-col items-center gap-3 min-h-[88px]"
+    >
+      {/* 顶部细线，营造"翻页"的仪式感 */}
+      <span
+        aria-hidden
+        className="absolute top-0 left-1/2 -translate-x-1/2 w-16 h-px"
+        style={{
+          background:
+            "linear-gradient(90deg, transparent 0%, rgba(212,182,140,0.35) 50%, transparent 100%)",
+        }}
+      />
+      {loadingMore ? (
+        <div
+          className="inline-flex items-center gap-2.5 text-bone/45 text-[12px] tracking-wide"
+          role="status"
+          aria-live="polite"
+        >
+          <ArrowsClockwise
+            size={11}
+            weight="light"
+            className="animate-spin text-starlight/80"
+          />
+          <span>正在加载更多 …</span>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={onLoadMore}
+          className="group relative inline-flex items-center gap-2 px-5 h-9 rounded-full text-[12px] tracking-wide text-bone/65 hover:text-bone border border-white/[0.08] hover:border-starlight/40 bg-white/[0.02] hover:bg-white/[0.05] backdrop-blur-sm transition-all duration-500 focus:outline-none focus-visible:border-starlight/60 focus-visible:text-bone"
+        >
+          <span>加载更多</span>
+          <CaretDown
+            size={11}
+            weight="light"
+            className="transition-transform duration-500 group-hover:translate-y-0.5"
+          />
+          <span
+            aria-hidden
+            className="absolute inset-0 -z-10 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-700 blur-md"
+            style={{
+              background:
+                "radial-gradient(60% 100% at 50% 50%, rgba(212, 182, 140, 0.18) 0%, transparent 100%)",
+            }}
+          />
+        </button>
+      )}
+      {showTotal && total > 0 && (
+        <div className="text-mono-cosmic text-bone/30 text-[10px]">
+          {String(loaded).padStart(2, "0")} / {String(total).padStart(2, "0")} 封
+        </div>
+      )}
+    </div>
   )
 }
 

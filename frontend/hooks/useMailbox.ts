@@ -5,9 +5,15 @@
  *
  * 数据流：
  *  - 首次进入 /mail 时调 listFolders 拉取真实文件夹
- *  - 切文件夹时调 listFolderEmails(folder.id)
+ *  - 切文件夹时拉第 1 页（pageSize=50；starred 视图走 inbox 后前端过滤）
+ *  - 列表底部触底时调 loadMore 拉下一页，追加到当前 emails
  *  - starred 是前端过滤（基于邮件的 is_flagged，由后端返回）
  *  - 401 → 清 token + 跳登录
+ *
+ * 分页约定（与后端 apps/mail/urls.py 一致）：
+ *  - GET /api/v1/mail/folders/<id>/emails?page=<n>&page_size=<m>
+ *      → { emails, total, page, page_size, has_more }
+ *  - has_more = true 表示还有下一页
  */
 
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -23,6 +29,9 @@ import {
 } from "@/lib/mailApi"
 import type { Email, FolderId } from "@/app/data"
 
+const PAGE_SIZE = 50
+const STARRED_PAGE_SIZE = 100
+
 export function useMailbox() {
   const router = useRouter()
   const { token, hydrated, isAuthenticated } = useAuth()
@@ -31,16 +40,27 @@ export function useMailbox() {
   const [folder, setFolder] = useState<FolderId>("inbox")
   const [emails, setEmails] = useState<Email[]>([])
   const [loading, setLoading] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [page, setPage] = useState(1)
   const [totals, setTotals] = useState<{
     total: number
     hasMore: boolean
   }>({ total: 0, hasMore: false })
 
   const foldersRef = useRef<MailFolder[]>([])
+  /**
+   * 每个 folder 当前已加载到的 page（用于 loadMore 翻页）。
+   * 0 表示尚未加载；切 folder 时会先 reset 再请求第 1 页。
+   */
+  const pageRef = useRef<Partial<Record<FolderId, number>>>({})
+  /**
+   * 递增的请求 id，用于在切 folder / 快速连点的场景下丢弃过期请求的响应，
+   * 避免旧 folder 的数据被回填到新 folder 的 state。
+   */
+  const reqIdRef = useRef(0)
 
-  // 把真实 folder 列表按 FolderId 维度索引
   const folderByKind = useRef<Map<FolderKind, MailFolder>>(new Map())
   useEffect(() => {
     folderByKind.current = new Map(folders.map((f) => [f.kind, f]))
@@ -62,6 +82,7 @@ export function useMailbox() {
         if (cancelled) return
         setFolders(res.folders)
       } catch (e) {
+        if (cancelled) return
         if (e instanceof ApiError && (e.code === "INVALID_TOKEN" || e.code === "AUTH_FAILED")) {
           handleAuthError()
         } else {
@@ -74,97 +95,130 @@ export function useMailbox() {
     }
   }, [hydrated, isAuthenticated, handleAuthError])
 
-  // 拉某个 folder 下的邮件
-  const fetchFolder = useCallback(
-    async (f: FolderId) => {
-      if (!isAuthenticated) return
+  /**
+   * 拉指定 folder 的指定 page，并把结果写回 state。
+   * - append=true：追加到现有 emails 末尾（用于 loadMore）
+   * - append=false：替换现有 emails（用于初次加载 / 刷新）
+   *
+   * 注意：内部用 reqIdRef 做过期保护；调用方无需关心竞态。
+   */
+  const fetchPage = useCallback(
+    async (
+      f: FolderId,
+      targetPage: number,
+      opts: { append: boolean }
+    ) => {
       const realFolder = resolveFolder(f, folderByKind.current, foldersRef.current)
       if (!realFolder) {
-        setEmails([])
-        setTotals({ total: 0, hasMore: false })
-        setLoading(false)
+        if (!opts.append) {
+          setEmails([])
+          setTotals({ total: 0, hasMore: false })
+          pageRef.current[f] = 0
+          setPage(targetPage)
+        }
         return
       }
-      setLoading(true)
-      setError(null)
+      const reqId = ++reqIdRef.current
       try {
         const res = await mailApi.listFolderEmails(realFolder.id, {
-          page: 1,
-          pageSize: 50,
+          page: targetPage,
+          pageSize: f === "starred" ? STARRED_PAGE_SIZE : PAGE_SIZE,
         })
-        const mapped = (res.emails ?? []).map((s) =>
-          summaryToEmail(s, f)
-        )
-        setEmails(mapped)
+        // 请求过期（切 folder / 快速刷新）→ 丢弃结果
+        if (reqId !== reqIdRef.current) return
+
+        let mapped = (res.emails ?? []).map((s) => summaryToEmail(s, f))
+        if (f === "starred") {
+          // 后端不直接支持 starred 视图，这里在 inbox 数据上做前端过滤
+          mapped = mapped.filter((e) => e.starred)
+        }
+        if (opts.append) {
+          setEmails((prev) => [...prev, ...mapped])
+        } else {
+          setEmails(mapped)
+        }
         setTotals({ total: res.total, hasMore: res.has_more })
+        pageRef.current[f] = targetPage
+        setPage(targetPage)
       } catch (e) {
+        if (reqId !== reqIdRef.current) return
+        throw e
+      }
+    },
+    []
+  )
+
+  // folder 变化：重置 + 拉第 1 页
+  useEffect(() => {
+    if (!hydrated || !isAuthenticated) return
+    let cancelled = false
+    pageRef.current[folder] = 0
+    setLoading(true)
+    setError(null)
+
+    ;(async () => {
+      try {
+        await fetchPage(folder, 1, { append: false })
+      } catch (e) {
+        if (cancelled) return
         if (e instanceof ApiError && (e.code === "INVALID_TOKEN" || e.code === "AUTH_FAILED")) {
           handleAuthError()
         } else {
           setError(e instanceof Error ? e.message : "加载失败")
         }
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
-    },
-    [isAuthenticated, handleAuthError]
-  )
+    })()
 
-  // 切文件夹时拉数据
-  useEffect(() => {
-    if (!hydrated || !isAuthenticated) return
-    if (folder === "starred") {
-      // starred：拉一次 inbox 再前端过滤
-      ;(async () => {
-        setLoading(true)
-        setError(null)
-        try {
-          const inbox = folderByKind.current.get("inbox")
-          if (!inbox) {
-            // 还没拉完 folders，等下一次
-            setEmails([])
-            setLoading(false)
-            return
-          }
-          const res = await mailApi.listFolderEmails(inbox.id, {
-            page: 1,
-            pageSize: 100,
-          })
-          setEmails(
-            (res.emails ?? [])
-              .map((s) => summaryToEmail(s, "inbox"))
-              .filter((e) => e.starred)
-          )
-          setTotals({ total: res.total, hasMore: res.has_more })
-        } catch (e) {
-          if (e instanceof ApiError && (e.code === "INVALID_TOKEN" || e.code === "AUTH_FAILED")) {
-            handleAuthError()
-          } else {
-            setError(e instanceof Error ? e.message : "加载失败")
-          }
-        } finally {
-          setLoading(false)
-        }
-      })()
-      return
+    return () => {
+      cancelled = true
     }
-    if (folder === "archive" || folder === "trash") {
-      // 拉 archive / trash folder
-      fetchFolder(folder)
-      return
-    }
-    fetchFolder(folder)
-  }, [folder, hydrated, isAuthenticated, fetchFolder, handleAuthError, folders])
+  }, [folder, hydrated, isAuthenticated, handleAuthError, fetchPage])
 
-  const refresh = useCallback(() => {
-    if (folder === "archive" || folder === "trash" || folder === "inbox" || folder === "sent" || folder === "drafts" || folder === "junk") {
-      fetchFolder(folder)
-    } else if (folder === "starred") {
-      // 简化：再走一次 useEffect 路径
-      setFolder("inbox")
-      window.setTimeout(() => setFolder("starred"), 0)
+  /**
+   * 加载下一页。
+   * - 已在 loadingMore / 无更多时直接 noop
+   * - 切 folder 后旧 folder 的 loadMore 完成时会被 reqIdRef 兜底丢弃
+   */
+  const loadMore = useCallback(async () => {
+    if (loadingMore) return
+    if (!totals.hasMore) return
+    const f = folder
+    const currentPage = pageRef.current[f] ?? 0
+    if (currentPage < 1) return
+
+    setLoadingMore(true)
+    setError(null)
+    try {
+      await fetchPage(f, currentPage + 1, { append: true })
+    } catch (e) {
+      if (e instanceof ApiError && (e.code === "INVALID_TOKEN" || e.code === "AUTH_FAILED")) {
+        handleAuthError()
+      } else {
+        setError(e instanceof Error ? e.message : "加载更多失败")
+      }
+    } finally {
+      setLoadingMore(false)
     }
-  }, [folder, fetchFolder])
+  }, [loadingMore, totals.hasMore, folder, fetchPage, handleAuthError])
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    pageRef.current[folder] = 0
+    try {
+      await fetchPage(folder, 1, { append: false })
+    } catch (e) {
+      if (e instanceof ApiError && (e.code === "INVALID_TOKEN" || e.code === "AUTH_FAILED")) {
+        handleAuthError()
+      } else {
+        setError(e instanceof Error ? e.message : "刷新失败")
+      }
+    } finally {
+      setLoading(false)
+    }
+  }, [folder, fetchPage, handleAuthError])
 
   const sync = useCallback(async () => {
     setSyncing(true)
@@ -172,7 +226,8 @@ export function useMailbox() {
     try {
       const result = await mailApi.sync()
       // 同步完成后顺手刷一次当前 folder
-      await fetchFolder(folder === "starred" ? "inbox" : folder)
+      pageRef.current[folder] = 0
+      await fetchPage(folder, 1, { append: false })
       return result
     } catch (e) {
       if (e instanceof ApiError && (e.code === "INVALID_TOKEN" || e.code === "AUTH_FAILED")) {
@@ -183,7 +238,7 @@ export function useMailbox() {
     } finally {
       setSyncing(false)
     }
-  }, [folder, fetchFolder, handleAuthError])
+  }, [folder, fetchPage, handleAuthError])
 
   const markRead = useCallback(
     async (id: string) => {
@@ -244,15 +299,18 @@ export function useMailbox() {
     setFolder,
     emails,
     loading,
+    loadingMore,
     syncing,
     error,
     refresh,
+    loadMore,
     sync,
     markRead,
     toggleStar,
     moveTo,
     total: totals.total,
     hasMore: totals.hasMore,
+    page,
   }
 }
 

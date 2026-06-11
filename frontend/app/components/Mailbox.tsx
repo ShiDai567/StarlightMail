@@ -205,7 +205,11 @@ export function Mailbox() {
             folder={mailbox.folder}
             activeLabel={activeLabel}
             loading={mailbox.loading}
+            loadingMore={mailbox.loadingMore}
+            hasMore={mailbox.hasMore}
+            total={mailbox.total}
             onRefresh={mailbox.refresh}
+            onLoadMore={mailbox.loadMore}
           />
         </div>
 
