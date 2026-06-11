@@ -23,6 +23,17 @@ const OAUTH_BASE = (() => {
 })()
 
 const TOKEN_KEY = "slm_token"
+const COOKIE_NAME = "slm_token"
+
+function setCookie(name: string, value: string, maxAge: number) {
+  if (typeof document === "undefined") return
+  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAge}; SameSite=Lax`
+}
+
+function removeCookie(name: string) {
+  if (typeof document === "undefined") return
+  document.cookie = `${name}=; path=/; max-age=0; SameSite=Lax`
+}
 
 export type ApiErrorCode =
   | "NETWORK"
@@ -59,8 +70,11 @@ export function setToken(token: string | null) {
   if (typeof window === "undefined") return
   if (token) {
     window.localStorage.setItem(TOKEN_KEY, token)
+    // 同步写入 cookie，供 middleware 做服务端路由守卫
+    setCookie(COOKIE_NAME, token, 30 * 24 * 60 * 60)
   } else {
     window.localStorage.removeItem(TOKEN_KEY)
+    removeCookie(COOKIE_NAME)
   }
 }
 

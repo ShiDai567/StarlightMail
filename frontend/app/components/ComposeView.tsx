@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { motion, useReducedMotion } from "motion/react"
 import { PaperPlaneTilt, X, Paperclip, TextT, Warning, ArrowsClockwise } from "@phosphor-icons/react"
 import { mailApi } from "@/lib/mailApi"
@@ -22,20 +22,35 @@ export function ComposeView({ onClose, onSent }: Props) {
   const [sent, setSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const toRef = useRef<HTMLInputElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
 
   useEffect(() => {
     toRef.current?.focus()
+  }, [])
+
+  // 用 ref 保持最新回调，避免 effect 重挂载
+  const handleSendRef = useRef<() => void>(() => {})
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !sending) onClose()
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") handleSend()
+      if (e.key === "Escape" && !sending) onCloseRef.current()
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault()
+        handleSendRef.current()
+      }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose, sending, to, subject, body])
+  }, [sending])
 
-  const handleSend = async () => {
-    if (!to.trim() || sending || sent) return
+  const doSend = async () => {
+    if (sending || sent) return
+    if (!to.trim()) {
+      setError("请填写收件人")
+      return
+    }
     if (!subject.trim() || !body.trim()) {
       setError("主题与正文不能为空")
       return
@@ -61,6 +76,14 @@ export function ComposeView({ onClose, onSent }: Props) {
       setSending(false)
     }
   }
+  handleSendRef.current = doSend
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    doSend()
+  }
+
+  const btnDisabled = sending || sent
 
   return (
     <motion.div
@@ -68,46 +91,51 @@ export function ComposeView({ onClose, onSent }: Props) {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-      className="h-full overflow-y-auto"
+      className="relative z-10 h-full flex flex-col"
     >
-      <div className="px-8 md:px-12 lg:px-16 py-10 md:py-12 max-w-[820px] mx-auto">
-        {/* Top toolbar */}
-        <div className="flex items-center justify-between mb-8">
+      {/* ── 固定工具栏 ── */}
+      <div className="flex-shrink-0 flex items-center justify-between px-8 md:px-12 lg:px-16 py-5 border-b border-white/[0.06]">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={sending}
+          className="inline-flex items-center gap-2 text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-500 disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <span className="w-7 h-7 rounded-full border border-white/[0.06] bg-white/[0.02] flex items-center justify-center">
+            <X size={12} weight="bold" />
+          </span>
+          <span>放弃</span>
+        </button>
+
+        <div className="flex items-center gap-3">
+          <span className="text-mono-cosmic text-bone/30 hidden md:inline">
+            {sent ? "✓ 已送达" : "⌘ + Enter 发送"}
+          </span>
           <button
-            onClick={onClose}
-            disabled={sending}
-            className="group inline-flex items-center gap-2 text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-500 disabled:opacity-40 disabled:cursor-not-allowed"
-            aria-label="放弃"
+            type="button"
+            onClick={doSend}
+            disabled={btnDisabled}
+            className="relative inline-flex items-center gap-2 h-9 px-5 rounded-full bg-bone text-void text-[13px] font-medium tracking-wide transition-all duration-300 hover:brightness-110 active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <span className="w-7 h-7 rounded-full border border-white/[0.06] bg-white/[0.02] group-hover:border-white/[0.16] group-hover:bg-white/[0.04] flex items-center justify-center transition-all duration-500">
-              <X size={12} weight="bold" />
+            {sending ? (
+              <ArrowsClockwise size={14} weight="light" className="animate-spin" />
+            ) : (
+              <PaperPlaneTilt size={14} weight="light" />
+            )}
+            <span>
+              {sending ? "发送中……" : sent ? "已发送" : "发送"}
             </span>
-            <span>放弃</span>
           </button>
-
-          <div className="flex items-center gap-3">
-            <span className="text-mono-cosmic text-bone/30 hidden md:inline">
-              {sent ? "✓ 已送达" : "⌘ + Enter 发送"}
-            </span>
-            <button
-              onClick={handleSend}
-              disabled={!to.trim() || sending || sent}
-              className="group relative inline-flex items-center gap-2 h-10 px-5 rounded-full bg-bone text-void text-[13px] font-medium tracking-wide overflow-hidden transition-transform duration-500 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {sending ? (
-                <ArrowsClockwise size={14} weight="light" className="relative z-10 animate-spin" />
-              ) : (
-                <PaperPlaneTilt size={14} weight="light" className="relative z-10" />
-              )}
-              <span className="relative z-10">
-                {sending ? "发送中……" : sent ? "已发送" : "发送"}
-              </span>
-              <span className="absolute inset-0 bg-starlight translate-y-full group-hover:translate-y-0 transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]" />
-            </button>
-          </div>
         </div>
+      </div>
 
-        {/* Subject — display italic, large */}
+      {/* ── 可滚动表单区 ── */}
+      <form
+        ref={formRef}
+        onSubmit={handleSubmit}
+        className="flex-1 overflow-y-auto px-8 md:px-12 lg:px-16 py-8 max-w-[820px] mx-auto w-full"
+      >
+        {/* 主题 */}
         <input
           type="text"
           value={subject}
@@ -118,7 +146,7 @@ export function ComposeView({ onClose, onSent }: Props) {
           style={{ fontWeight: 300 }}
         />
 
-        {/* From / To row */}
+        {/* 发件人 / 收件人 */}
         <div className="space-y-3 mb-6">
           <Field
             label="发件人"
@@ -139,15 +167,16 @@ export function ComposeView({ onClose, onSent }: Props) {
 
         <div className="editorial-divider mb-8" />
 
-        {/* Body */}
+        {/* 正文 */}
         <textarea
           value={body}
           onChange={(e) => setBody(e.target.value)}
           placeholder="开始书写……"
           disabled={sent}
-          className="w-full min-h-[60vh] bg-transparent text-bone/85 placeholder:text-bone/25 focus:outline-none resize-none text-[15px] leading-[1.78] font-light disabled:opacity-60"
+          className="w-full min-h-[50vh] bg-transparent text-bone/85 placeholder:text-bone/25 focus:outline-none resize-none text-[15px] leading-[1.78] font-light disabled:opacity-60"
         />
 
+        {/* 错误提示 */}
         {error && (
           <div className="mt-6 flex items-start gap-2.5 px-3.5 py-3 rounded-xl border border-starlight/25 bg-starlight/[0.05]">
             <Warning size={13} weight="light" className="text-starlight flex-shrink-0 mt-0.5" />
@@ -157,7 +186,7 @@ export function ComposeView({ onClose, onSent }: Props) {
           </div>
         )}
 
-        {/* Footer meta */}
+        {/* 底部信息 */}
         <div className="mt-12 pt-6 border-t border-white/[0.06] flex items-center justify-between text-mono-cosmic text-bone/30">
           <span className="inline-flex items-center gap-2">
             <Paperclip size={11} weight="light" />
@@ -168,7 +197,7 @@ export function ComposeView({ onClose, onSent }: Props) {
             <span>{body.length} 字</span>
           </span>
         </div>
-      </div>
+      </form>
     </motion.div>
   )
 }
