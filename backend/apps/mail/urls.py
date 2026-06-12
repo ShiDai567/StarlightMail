@@ -13,6 +13,7 @@ from .views import (
     EmailReadView,
     FolderEmailListView,
     FolderListView,
+    SaveDraftView,
     SendMailView,
     SyncMailView,
 )
@@ -30,7 +31,8 @@ urlpatterns = [
     path("emails/<int:email_id>/flag", EmailFlagView.as_view(), name="mail_email_flag"),
     path("emails/<int:email_id>/move", EmailMoveView.as_view(), name="mail_email_move"),
 
-    # 发送 / 同步
+    # 发送 / 草稿 / 同步
     path("send", SendMailView.as_view(), name="mail_send"),
+    path("drafts", SaveDraftView.as_view(), name="mail_save_draft"),
     path("sync", SyncMailView.as_view(), name="mail_sync"),
 ]

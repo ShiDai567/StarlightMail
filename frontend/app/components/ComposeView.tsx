@@ -9,13 +9,24 @@ import { ApiError } from "@/lib/api"
 interface Props {
   onClose: () => void
   onSent?: () => void
+  initialTo?: string
+  initialSubject?: string
+  initialBody?: string
+  draftId?: string
 }
 
-export function ComposeView({ onClose, onSent }: Props) {
+export function ComposeView({
+  onClose,
+  onSent,
+  initialTo = "",
+  initialSubject = "",
+  initialBody = "",
+  draftId,
+}: Props) {
   const reduce = useReducedMotion()
-  const [to, setTo] = useState("")
-  const [subject, setSubject] = useState("")
-  const [body, setBody] = useState("")
+  const [to, setTo] = useState(initialTo)
+  const [subject, setSubject] = useState(initialSubject)
+  const [body, setBody] = useState(initialBody)
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -31,9 +42,28 @@ export function ComposeView({ onClose, onSent }: Props) {
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
+  // 关闭时保存草稿（静默，不阻塞关闭）
+  const saveDraftAndClose = useRef<() => void>(() => {})
+  saveDraftAndClose.current = () => {
+    // 已发送或内容为空则不保存
+    if (sent) {
+      onCloseRef.current()
+      return
+    }
+    const hasContent = to.trim() || subject.trim() || body.trim()
+    if (hasContent) {
+      mailApi.saveDraft({
+        to: to.trim(),
+        subject: subject.trim(),
+        body: body.trim(),
+      }).catch(() => {})
+    }
+    onCloseRef.current()
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !sending) onCloseRef.current()
+      if (e.key === "Escape" && !sending) saveDraftAndClose.current()
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault()
         handleSendRef.current()
@@ -57,6 +87,10 @@ export function ComposeView({ onClose, onSent }: Props) {
     setError(null)
     try {
       await mailApi.send({ to: to.trim(), subject: subject.trim(), body })
+      // 发送成功后删除原草稿
+      if (draftId) {
+        mailApi.move(Number(draftId), "trash").catch(() => {})
+      }
       setSent(true)
       onSent?.()
       window.setTimeout(onClose, 900)
@@ -95,14 +129,14 @@ export function ComposeView({ onClose, onSent }: Props) {
       <div className="flex-shrink-0 flex items-center justify-between px-8 md:px-12 lg:px-16 py-5 border-b border-white/[0.06]">
         <button
           type="button"
-          onClick={onClose}
+          onClick={() => saveDraftAndClose.current()}
           disabled={sending}
           className="inline-flex items-center gap-2 text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-500 disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <span className="w-7 h-7 rounded-full border border-white/[0.06] bg-white/[0.02] flex items-center justify-center">
             <X size={12} weight="bold" />
           </span>
-          <span>放弃</span>
+          <span>存为草稿</span>
         </button>
 
         <div className="flex items-center gap-3">

@@ -14,7 +14,7 @@ import { SettingsView } from "./SettingsView"
 import { useAuth } from "@/hooks/useAuth"
 import { useMailbox } from "@/hooks/useMailbox"
 import { useEmailDetail } from "@/hooks/useEmailDetail"
-import { authApi } from "@/lib/mailApi"
+import { authApi, mailApi } from "@/lib/mailApi"
 
 type RightPane = "viewer" | "compose" | "settings"
 type MobileView = "list" | "viewer"
@@ -32,6 +32,12 @@ export function Mailbox() {
   const [mobileView, setMobileView] = useState<MobileView>("list")
   const [avatarUrl, setAvatarUrl] = useState("")
   const [nickname, setNickname] = useState("")
+  const [draftEdit, setDraftEdit] = useState<{
+    draftId: string
+    to: string
+    subject: string
+    body: string
+  } | null>(null)
 
   // 加载用户资料（头像、昵称）
   useEffect(() => {
@@ -109,8 +115,7 @@ export function Mailbox() {
     if (detailed && detailed.id === summarySelected.id) {
       return {
         ...summarySelected,
-        body: detailed.body,
-        to: detailed.to || summarySelected.to,
+        ...detailed,
       }
     }
     return summarySelected
@@ -146,7 +151,22 @@ export function Mailbox() {
     return c
   }, [mailbox.emails])
 
-  const onSelect = (id: string) => {
+  const onSelect = async (id: string) => {
+    // 草稿箱：获取详情后打开 ComposeView 编辑
+    if (mailbox.folder === "drafts") {
+      try {
+        const detail = await mailApi.getMessage(Number(id))
+        setDraftEdit({
+          draftId: id,
+          to: detail.to || "",
+          subject: detail.subject || "",
+          body: detail.body_text || detail.body_html || "",
+        })
+        setPane("compose")
+        setMobileView("viewer")
+      } catch {}
+      return
+    }
     setSelectedId(id)
     mailbox.markRead(id)
     setPane("viewer")
@@ -167,7 +187,11 @@ export function Mailbox() {
   }
 
   const toggleCompose = () => {
-    setPane((p) => (p === "compose" ? "viewer" : "compose"))
+    setPane((p) => {
+      if (p === "compose") return "viewer"
+      setDraftEdit(null)
+      return "compose"
+    })
   }
 
   if (!hydrated || !isAuthenticated) {
@@ -258,12 +282,20 @@ export function Mailbox() {
           <AnimatePresence mode="wait" initial={false}>
             {pane === "compose" ? (
               <ComposeView
-                key="compose"
-                onClose={() => setPane("viewer")}
-                onSent={() => {
-                  // 发送后不切换文件夹，仅提示；如在 sent 文件夹则可顺手刷新
-                  if (mailbox.folder === "sent") mailbox.refresh()
+                key={draftEdit ? `draft-${draftEdit.draftId}` : "compose"}
+                onClose={() => {
+                  setDraftEdit(null)
+                  setPane("viewer")
                 }}
+                onSent={() => {
+                  setDraftEdit(null)
+                  if (mailbox.folder === "sent") mailbox.refresh()
+                  if (mailbox.folder === "drafts") mailbox.refresh()
+                }}
+                initialTo={draftEdit?.to ?? ""}
+                initialSubject={draftEdit?.subject ?? ""}
+                initialBody={draftEdit?.body ?? ""}
+                draftId={draftEdit?.draftId}
               />
             ) : pane === "settings" ? (
               <SettingsView

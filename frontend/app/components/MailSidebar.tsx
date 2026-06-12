@@ -81,7 +81,95 @@ export function MailSidebar({
     ...realFolderEntries,
   ]
 
-  const SidebarContent = () => (
+  const sidebarProps = {
+    folder,
+    activeLabel,
+    counts,
+    orderedEntries,
+    labelCounts,
+    onFolder,
+    onLabel,
+    onCompose,
+    composing,
+  }
+
+  return (
+    <>
+      <div className="md:hidden absolute top-4 left-4 z-50">
+        <button
+          onClick={() => setMobileOpen(true)}
+          className="w-10 h-10 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 flex items-center justify-center"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3 12h18M3 6h18M3 18h18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div className="hidden md:block h-full">
+        <SidebarPanel {...sidebarProps} />
+      </div>
+
+      <AnimatePresence>
+        {mobileOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setMobileOpen(false)}
+              className="fixed inset-0 z-40 bg-black/50 md:hidden"
+            />
+            <motion.div
+              initial={{ x: "-100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "-100%" }}
+              transition={{ type: "spring", damping: 25, stiffness: 200 }}
+              className="fixed top-0 left-0 bottom-0 z-50 w-[280px] md:hidden"
+            >
+              <div className="absolute top-4 right-4 z-10">
+                <button
+                  onClick={() => setMobileOpen(false)}
+                  className="w-8 h-8 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 flex items-center justify-center"
+                >
+                  <X size={14} weight="bold" />
+                </button>
+              </div>
+              <SidebarPanel {...sidebarProps} />
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+    </>
+  )
+}
+
+const labelsList: LabelId[] = ["cosmology", "astrometry", "optics", "field-notes", "club"]
+
+interface PanelProps {
+  folder: FolderId
+  activeLabel: LabelId | null
+  counts: { inbox: number; starred: number; drafts: number; junk: number; trash: number; archive: number; sent: number }
+  orderedEntries: { id: FolderId; name: string; kind: FolderKind; Icon: typeof File; unread: number; total: number }[]
+  labelCounts: { id: LabelId; n: number }[]
+  onFolder: (id: FolderId) => void
+  onLabel: (id: LabelId | null) => void
+  onCompose: () => void
+  composing: boolean
+}
+
+function SidebarPanel({
+  folder,
+  activeLabel,
+  counts,
+  orderedEntries,
+  labelCounts,
+  onFolder,
+  onLabel,
+  onCompose,
+  composing,
+}: PanelProps) {
+  return (
     <aside className="relative h-full flex flex-col border-r border-white/[0.06] bg-void/30 backdrop-blur-sm w-full">
       <div className="p-5 md:p-6">
         <motion.button
@@ -241,56 +329,4 @@ export function MailSidebar({
       </div>
     </aside>
   )
-
-  return (
-    <>
-      <div className="md:hidden absolute top-4 left-4 z-50">
-        <button
-          onClick={() => setMobileOpen(true)}
-          className="w-10 h-10 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 flex items-center justify-center"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 12h18M3 6h18M3 18h18"/>
-          </svg>
-        </button>
-      </div>
-
-      <div className="hidden md:block h-full">
-        <SidebarContent />
-      </div>
-
-      <AnimatePresence>
-        {mobileOpen && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setMobileOpen(false)}
-              className="fixed inset-0 z-40 bg-black/50 md:hidden"
-            />
-            <motion.div
-              initial={{ x: "-100%" }}
-              animate={{ x: 0 }}
-              exit={{ x: "-100%" }}
-              transition={{ type: "spring", damping: 25, stiffness: 200 }}
-              className="fixed top-0 left-0 bottom-0 z-50 w-[280px] md:hidden"
-            >
-              <div className="absolute top-4 right-4 z-10">
-                <button
-                  onClick={() => setMobileOpen(false)}
-                  className="w-8 h-8 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 flex items-center justify-center"
-                >
-                  <X size={14} weight="bold" />
-                </button>
-              </div>
-              <SidebarContent />
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
-    </>
-  )
 }
-
-const labelsList: LabelId[] = ["cosmology", "astrometry", "optics", "field-notes", "club"]

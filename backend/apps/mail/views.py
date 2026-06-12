@@ -294,6 +294,41 @@ class SendMailView(View):
 
 
 # ---------------------------------------------------------------------------
+# 保存草稿
+# ---------------------------------------------------------------------------
+
+@method_decorator(csrf_exempt, name="dispatch")
+class SaveDraftView(View):
+    """POST /api/v1/mail/drafts"""
+
+    def post(self, request):
+        auth = _auth(request)
+        if auth is None:
+            return _err("unauthorized", "请先登录", 401)
+        try:
+            data = json.loads(request.body or b"{}")
+        except json.JSONDecodeError:
+            return _err("invalid_json", "请求体不是合法 JSON", 400)
+
+        to = (data.get("to") or "").strip()
+        subject = (data.get("subject") or "").strip()
+        body = (data.get("body") or "").strip()
+
+        # 允许保存空草稿
+        ok = IMAPMailService.save_draft(
+            email=auth.email,
+            password=auth.imap_password,
+            to=to,
+            subject=subject,
+            body=body,
+        )
+        if not ok:
+            return _err("draft_save_failed", "草稿保存失败", 500)
+
+        return JsonResponse({"ok": True})
+
+
+# ---------------------------------------------------------------------------
 # 同步
 # ---------------------------------------------------------------------------
 

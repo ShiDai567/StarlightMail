@@ -259,6 +259,13 @@ export const mailApi = {
       { method: "POST", body: { kind } }
     )
   },
+
+  saveDraft(payload: { to: string; subject: string; body: string }) {
+    return request<{ ok: boolean }>("/mail/drafts", {
+      method: "POST",
+      body: payload,
+    })
+  },
 }
 
 // ---------------------------------------------------------------------------
@@ -329,6 +336,8 @@ function parseSender(sender: string): {
 function splitTextIntoParagraphs(text: string): string[] {
   if (!text) return []
   return text
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
     .split(/\n{2,}/)
     .map((p) => p.replace(/\n/g, " ").trim())
     .filter(Boolean)

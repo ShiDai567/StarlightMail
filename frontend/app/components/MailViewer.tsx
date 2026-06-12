@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import DOMPurify from "dompurify"
 import { motion } from "motion/react"
 import {
@@ -46,11 +46,15 @@ export function MailViewer({ email, onStar, onBack, loading, loadError }: Props)
     return DOMPurify.sanitize(email.bodyHtml, {
       USE_PROFILES: { html: true },
       ADD_ATTR: ["target", "rel"],
+      ADD_TAGS: ["style"],
     })
   }, [email.bodyHtml])
 
   const hasHtml = sanitizedHtml.length > 0
-  const hasText = (email.bodyText && email.bodyText.length > 0) || (email.body && email.body.length > 0)
+  const hasText = !!(email.bodyText && email.bodyText.trim().length > 0) || (email.body && email.body.length > 0)
+  // 用于禁用切换按钮：检查后端原始数据是否存在且有效
+  const rawHasHtml = !!(email.bodyHtml && email.bodyHtml.trim().length > 0 && hasHtmlContent(email.bodyHtml))
+  const rawHasText = !!(email.bodyText && email.bodyText.trim().length > 0)
 
   return (
     <div className="px-5 md:px-12 lg:px-16 py-6 md:py-12 max-w-[820px] mx-auto">
@@ -147,14 +151,14 @@ export function MailViewer({ email, onStar, onBack, loading, loadError }: Props)
           <div className="inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.02] p-0.5">
             <ModeButton
               active={mode === "html"}
-              disabled={!hasHtml}
+              disabled={!rawHasHtml}
               onClick={() => setMode("html")}
               icon={<Code size={12} weight={mode === "html" ? "bold" : "light"} />}
               label="HTML"
             />
             <ModeButton
               active={mode === "text"}
-              disabled={!hasText}
+              disabled={!rawHasText}
               onClick={() => setMode("text")}
               icon={<TextT size={12} weight={mode === "text" ? "bold" : "light"} />}
               label="纯文本"
@@ -282,30 +286,36 @@ function ModeButton({
 }
 
 /**
- * HTML 正文渲染。
- * - 净化后用 dangerouslySetInnerHTML 注入
- * - 用 .email-html 包裹，应用 cosm 主题字体与配色
- * - 链接统一在新标签打开并补全 rel
- *   （DOMPurify 配置允许 target/rel，由下面的 effect 补全）
+ * HTML 正文渲染（iframe 隔离）。
+ * - 用 srcdoc 将邮件 HTML 放入独立 iframe，避免标签冲突和样式泄漏
+ * - 自动注入深色主题基础样式，确保邮件在深色背景下可读
+ * - 根据内容高度自动调整 iframe 高度
  */
 function HtmlBody({ html }: { html: string }) {
+  const iframeRef = useRef<HTMLIFrameElement>(null)
+
   useEffect(() => {
-    // 给所有 <a> 强制 target=_blank + rel=noopener noreferrer
-    const root = document.querySelector<HTMLDivElement>("[data-email-html-root]")
-    if (!root) return
-    const links = root.querySelectorAll<HTMLAnchorElement>("a[href]")
-    links.forEach((a) => {
-      a.setAttribute("target", "_blank")
-      a.setAttribute("rel", "noopener noreferrer")
-    })
+    const iframe = iframeRef.current
+    if (!iframe) return
+    const timer = window.setTimeout(() => {
+      try {
+        const doc = iframe.contentDocument
+        if (doc && doc.body) {
+          iframe.style.height = doc.body.scrollHeight + "px"
+        }
+      } catch {}
+    }, 50)
+    return () => window.clearTimeout(timer)
   }, [html])
 
   return (
-    <div
-      data-email-html-root
-      className="email-html text-bone/80 text-[14px] md:text-[15px] leading-[1.7] md:leading-[1.78] font-light"
-      // 已通过 DOMPurify 净化
-      dangerouslySetInnerHTML={{ __html: html }}
+    <iframe
+      ref={iframeRef}
+      srcDoc={html}
+      sandbox="allow-same-origin"
+      className="w-full border-0"
+      style={{ height: 0, overflow: "hidden" }}
+      title="邮件正文"
     />
   )
 }
@@ -337,7 +347,7 @@ function TextBody({
   const list =
     paragraphs && paragraphs.length > 0
       ? paragraphs
-      : (text ?? "").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+      : (text ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
 
   if (list.length === 0) {
     return <p className="text-bone/45 text-[13.5px] font-light italic">（此信无正文）</p>

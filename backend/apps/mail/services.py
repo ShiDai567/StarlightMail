@@ -961,6 +961,62 @@ class IMAPMailService:
                 except Exception:
                     pass
 
+    @staticmethod
+    def save_draft(
+        email: str,
+        password: str,
+        to: str,
+        subject: str,
+        body: str,
+    ) -> bool:
+        """将邮件 APPEND 到 Drafts 文件夹作为草稿保存。"""
+        from email.mime.multipart import MIMEMultipart
+        from email.mime.text import MIMEText
+
+        cfg = get_mail_config(email)
+
+        msg = MIMEMultipart()
+        msg["From"] = email
+        if to:
+            msg["To"] = to
+        msg["Subject"] = subject or "(无主题)"
+        msg["Date"] = datetime.now(timezone.utc).strftime(
+            "%a, %d %b %Y %H:%M:%S +0000"
+        )
+        msg.attach(MIMEText(body, "html", "utf-8"))
+
+        conn = None
+        try:
+            conn = (
+                imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
+                if cfg.imap_use_ssl
+                else imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
+            )
+            conn.login(email, password)
+
+            # 探测 Drafts 文件夹
+            drafts_folder = "Drafts"
+            for cand in FOLDER_CANDIDATES[MailFolder.KIND_DRAFTS]:
+                if IMAPMailService._test_folder(conn, cand):
+                    drafts_folder = cand
+                    break
+
+            now = datetime.now(timezone.utc)
+            # 草稿不标记 \Seen，保持未读状态
+            status, _ = conn.append(
+                drafts_folder, None, now, msg.as_bytes(),
+            )
+            return status == "OK"
+        except Exception as e:
+            logger.warning("APPEND to Drafts failed: %s", e)
+            return False
+        finally:
+            if conn:
+                try:
+                    conn.logout()
+                except Exception:
+                    pass
+
     # ── 内部小工具 ──────────────────────────────────────────────
 
     @staticmethod
