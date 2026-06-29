@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { Suspense } from "react"
 import { Nebula } from "../../components/Nebula"
 import { StarField } from "../../components/StarField"
 import { LoginForm } from "../../components/LoginForm"
@@ -13,7 +14,7 @@ export default function LoginPage() {
         <Link href="/" className="flex items-center gap-2.5 group">
           <span className="relative w-6 h-6 flex items-center justify-center">
             <span className="absolute inset-0 rounded-full bg-starlight/20 blur-md group-hover:bg-starlight/40 transition-all duration-700" />
-            <svg viewBox="0 0 24 24" className="relative w-4 h-4 text-starlight">
+            <svg viewBox="0 0 24 24" className="relative w-4 h-4 text-starlight" aria-label="StarlightMail">
               <path
                 d="M12 2 L13.5 9 L20 10.5 L13.5 12 L12 19 L10.5 12 L4 10.5 L10.5 9 Z"
                 fill="currentColor"
@@ -28,7 +29,9 @@ export default function LoginPage() {
       </header>
 
       <main className="relative z-10 flex-1 flex items-center justify-center px-5 py-12">
-        <LoginForm />
+        <Suspense>
+          <LoginForm />
+        </Suspense>
       </main>
 
       <footer className="relative z-10 pb-8 px-5 md:px-10 text-mono-cosmic text-bone/30 flex flex-col sm:flex-row items-center justify-between gap-3 max-w-[1280px] mx-auto w-full">

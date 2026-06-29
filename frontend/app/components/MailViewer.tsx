@@ -70,13 +70,13 @@ export function MailViewer({ email, onStar, onBack, loading, loadError }: Props)
               <ArrowLeft size={16} weight="light" />
             </button>
           )}
-          <ToolbarButton Icon={ArrowBendUpLeft} label="回复" />
-          <ToolbarButton Icon={ArrowBendDownRight} label="全部回复" />
-          <ToolbarButton Icon={PaperPlaneTilt} label="转发" />
+          <ToolbarButton Icon={ArrowBendUpLeft} label="回复 · 即将上线" disabled />
+          <ToolbarButton Icon={ArrowBendDownRight} label="全部回复 · 即将上线" disabled />
+          <ToolbarButton Icon={PaperPlaneTilt} label="转发 · 即将上线" disabled />
           <span className="hidden md:block w-px h-4 bg-white/10 mx-2" />
-          <ToolbarButton Icon={Archive} label="归档" />
-          <ToolbarButton Icon={Trash} label="删除" />
-          <ToolbarButton Icon={Printer} label="打印" />
+          <ToolbarButton Icon={Archive} label="归档 · 即将上线" disabled />
+          <ToolbarButton Icon={Trash} label="删除 · 即将上线" disabled />
+          <ToolbarButton Icon={Printer} label="打印 · 即将上线" disabled />
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -211,8 +211,10 @@ export function MailViewer({ email, onStar, onBack, loading, loadError }: Props)
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {email.attachments.map((a) => (
-              <div
+              <a
                 key={a.name}
+                href={`/api/v1/mail/emails/${email.id}/attachments/${a.id}`}
+                download={a.name}
                 className="group glass rounded-xl p-4 flex items-center gap-3 hover:border-starlight/30 transition-colors duration-500"
               >
                 <div className="w-10 h-10 rounded-lg border border-white/10 flex items-center justify-center text-bone/60 group-hover:text-starlight group-hover:border-starlight/30 transition-colors duration-500">
@@ -227,7 +229,7 @@ export function MailViewer({ email, onStar, onBack, loading, loadError }: Props)
                   weight="light"
                   className="text-bone/40 group-hover:text-starlight transition-colors duration-500"
                 />
-              </div>
+              </a>
             ))}
           </div>
         </div>
@@ -369,14 +371,18 @@ function TextBody({
 function ToolbarButton({
   Icon,
   label,
+  disabled,
 }: {
   Icon: typeof Star
   label: string
+  disabled?: boolean
 }) {
   return (
     <button
       aria-label={label}
-      className="w-9 h-9 rounded-full border border-transparent hover:border-white/[0.08] hover:bg-white/[0.02] text-bone/50 hover:text-bone flex items-center justify-center transition-all duration-500"
+      title={label}
+      disabled={disabled}
+      className="w-9 h-9 rounded-full border border-transparent hover:border-white/[0.08] hover:bg-white/[0.02] text-bone/50 hover:text-bone flex items-center justify-center transition-all duration-500 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-bone/50"
     >
       <Icon size={15} weight="light" />
     </button>

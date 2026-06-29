@@ -108,6 +108,40 @@ export function useMailbox() {
       targetPage: number,
       opts: { append: boolean }
     ) => {
+      if (f === "starred") {
+        const reqId = ++reqIdRef.current
+        try {
+          const results: Email[] = []
+          let totalStarred = 0
+          for (const kind of ALL_QUERYABLE_KINDS) {
+            const folderObj = folderByKind.current.get(kind) ?? foldersRef.current.find((fo) => fo.kind === kind)
+            if (!folderObj) continue
+            const res = await mailApi.listFolderEmails(folderObj.id, {
+              page: 1,
+              pageSize: STARRED_PAGE_SIZE,
+            })
+            if (reqId !== reqIdRef.current) return
+            const mapped = (res.emails ?? [])
+              .map((s) => summaryToEmail(s, f))
+              .filter((e) => e.starred)
+            results.push(...mapped)
+            totalStarred += mapped.length
+          }
+          if (reqId !== reqIdRef.current) return
+          if (opts.append) {
+            setEmails((prev) => [...prev, ...results])
+          } else {
+            setEmails(results)
+          }
+          setTotals({ total: totalStarred, hasMore: false })
+          pageRef.current[f] = targetPage
+          setPage(targetPage)
+        } catch (e) {
+          if (reqId !== reqIdRef.current) return
+          throw e
+        }
+        return
+      }
       const realFolder = resolveFolder(f, folderByKind.current, foldersRef.current)
       if (!realFolder) {
         if (!opts.append) {
@@ -122,16 +156,12 @@ export function useMailbox() {
       try {
         const res = await mailApi.listFolderEmails(realFolder.id, {
           page: targetPage,
-          pageSize: f === "starred" ? STARRED_PAGE_SIZE : PAGE_SIZE,
+          pageSize: PAGE_SIZE,
         })
         // 请求过期（切 folder / 快速刷新）→ 丢弃结果
         if (reqId !== reqIdRef.current) return
 
         let mapped = (res.emails ?? []).map((s) => summaryToEmail(s, f))
-        if (f === "starred") {
-          // 后端不直接支持 starred 视图，这里在 inbox 数据上做前端过滤
-          mapped = mapped.filter((e) => e.starred)
-        }
         if (opts.append) {
           setEmails((prev) => [...prev, ...mapped])
         } else {
@@ -320,8 +350,10 @@ function resolveFolder(
   all: MailFolder[]
 ): MailFolder | null {
   if (folderId === "starred") {
-    return byKind.get("inbox") ?? null
+    return byKind.get("inbox") ?? all.find((f) => f.kind === "inbox") ?? null
   }
   const kind = folderKindToFolderId(folderId) as FolderKind
   return byKind.get(kind) ?? all.find((f) => f.kind === kind) ?? null
 }
+
+const ALL_QUERYABLE_KINDS: FolderKind[] = ["inbox", "sent", "drafts", "junk", "trash", "archive"]

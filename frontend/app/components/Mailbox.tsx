@@ -32,6 +32,7 @@ export function Mailbox() {
   const [mobileView, setMobileView] = useState<MobileView>("list")
   const [avatarUrl, setAvatarUrl] = useState("")
   const [nickname, setNickname] = useState("")
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const [draftEdit, setDraftEdit] = useState<{
     draftId: string
     to: string
@@ -244,6 +245,8 @@ export function Mailbox() {
             onLabel={switchLabel}
             onCompose={toggleCompose}
             composing={pane === "compose"}
+            mobileOpen={mobileSidebarOpen}
+            onMobileOpenChange={setMobileSidebarOpen}
           />
         </div>
 
@@ -370,7 +373,7 @@ export function Mailbox() {
         />
         <MobileNavButton
           active={false}
-          onClick={() => {}}
+          onClick={() => setMobileSidebarOpen(true)}
           icon={
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 12h18M3 6h18M3 18h18" />

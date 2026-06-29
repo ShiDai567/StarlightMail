@@ -27,6 +27,8 @@ interface Props {
   onLabel: (id: LabelId | null) => void
   onCompose: () => void
   composing: boolean
+  mobileOpen?: boolean
+  onMobileOpenChange?: (v: boolean) => void
 }
 
 const folderIconMap: Record<FolderKind, typeof File> = {
@@ -48,8 +50,12 @@ export function MailSidebar({
   onLabel,
   onCompose,
   composing,
+  mobileOpen: externalMobileOpen,
+  onMobileOpenChange,
 }: Props) {
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const [internalMobileOpen, setInternalMobileOpen] = useState(false)
+  const mobileOpen = externalMobileOpen ?? internalMobileOpen
+  const setMobileOpen = onMobileOpenChange ?? setInternalMobileOpen
 
   const labelCounts = labelsList.map((id) => ({
     id,
@@ -268,7 +274,11 @@ function SidebarPanel({
         <div>
           <div className="px-3 mb-3 text-mono-cosmic text-bone/30 flex items-center justify-between">
             <span>标签</span>
-            <button className="text-bone/40 hover:text-starlight transition-colors duration-500">
+            <button
+              className="text-bone/40 hover:text-starlight transition-colors duration-500"
+              title="标签功能即将上线"
+              onClick={() => {}}
+            >
               +
             </button>
           </div>

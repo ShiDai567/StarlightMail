@@ -37,9 +37,9 @@ function CallbackStage() {
       setStatus("error")
       return
     }
-    const clientId = window.localStorage.getItem("slm_oauth_pending_client_id") ?? ""
-    const clientSecret = window.localStorage.getItem("slm_oauth_pending_client_secret") ?? ""
-    const expectedState = window.localStorage.getItem("slm_oauth_pending_state")
+    const clientId = window.sessionStorage.getItem("slm_oauth_pending_client_id") ?? ""
+    const clientSecret = window.sessionStorage.getItem("slm_oauth_pending_client_secret") ?? ""
+    const expectedState = window.sessionStorage.getItem("slm_oauth_pending_state")
     if (expectedState && state !== expectedState) {
       setErrorMsg("state 校验失败 — 请勿跨域重放")
       setStatus("error")
@@ -64,9 +64,9 @@ function CallbackStage() {
         setUser(u)
         setStatus("ok")
         // 清理 pending
-        window.localStorage.removeItem("slm_oauth_pending_client_id")
-        window.localStorage.removeItem("slm_oauth_pending_client_secret")
-        window.localStorage.removeItem("slm_oauth_pending_state")
+        window.sessionStorage.removeItem("slm_oauth_pending_client_id")
+        window.sessionStorage.removeItem("slm_oauth_pending_client_secret")
+        window.sessionStorage.removeItem("slm_oauth_pending_state")
       } catch (e) {
         setErrorMsg(e instanceof Error ? e.message : "换取令牌失败")
         setStatus("error")

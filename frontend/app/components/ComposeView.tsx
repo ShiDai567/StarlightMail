@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { motion, useReducedMotion } from "motion/react"
-import { PaperPlaneTilt, X, Paperclip, TextT, Warning, ArrowsClockwise } from "@phosphor-icons/react"
+import { PaperPlaneTilt, X, Paperclip, TextT, Warning, ArrowsClockwise, CaretDown, CaretUp } from "@phosphor-icons/react"
 import { mailApi } from "@/lib/mailApi"
 import { ApiError } from "@/lib/api"
 
@@ -27,9 +27,14 @@ export function ComposeView({
   const [to, setTo] = useState(initialTo)
   const [subject, setSubject] = useState(initialSubject)
   const [body, setBody] = useState(initialBody)
+  const [cc, setCc] = useState("")
+  const [bcc, setBcc] = useState("")
+  const [showCcBcc, setShowCcBcc] = useState(false)
+  const [attachments, setAttachments] = useState<File[]>([])
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [draftError, setDraftError] = useState<string | null>(null)
   const toRef = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
 
@@ -56,7 +61,10 @@ export function ComposeView({
         to: to.trim(),
         subject: subject.trim(),
         body: body.trim(),
-      }).catch(() => {})
+      }).catch(() => {
+        setDraftError("草稿保存失败，内容可能未保存")
+        window.setTimeout(() => setDraftError(null), 5000)
+      })
     }
     onCloseRef.current()
   }
@@ -86,7 +94,13 @@ export function ComposeView({
     setSending(true)
     setError(null)
     try {
-      await mailApi.send({ to: to.trim(), subject: subject.trim(), body })
+      await mailApi.send({
+        to: to.trim(),
+        subject: subject.trim(),
+        body,
+        cc: cc.trim() ? cc.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
+        bcc: bcc.trim() ? bcc.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
+      })
       // 发送成功后删除原草稿
       if (draftId) {
         mailApi.move(Number(draftId), "trash").catch(() => {})
@@ -188,7 +202,38 @@ export function ComposeView({
             inputRef={toRef}
             mono
             disabled={sent}
+            fieldId="compose-to"
           />
+          {showCcBcc && (
+            <>
+              <Field
+                label="CC"
+                value={cc}
+                onChange={setCc}
+                placeholder="cc1@…, cc2@…"
+                mono
+                disabled={sent}
+                fieldId="compose-cc"
+              />
+              <Field
+                label="BCC"
+                value={bcc}
+                onChange={setBcc}
+                placeholder="bcc1@…, bcc2@…"
+                mono
+                disabled={sent}
+                fieldId="compose-bcc"
+              />
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowCcBcc((v) => !v)}
+            className="text-[11px] text-bone/35 hover:text-bone transition-colors duration-500 inline-flex items-center gap-1"
+          >
+            {showCcBcc ? <CaretUp size={10} weight="bold" /> : <CaretDown size={10} weight="bold" />}
+            {showCcBcc ? "隐藏 CC/BCC" : "CC / BCC"}
+          </button>
         </div>
 
         <div className="editorial-divider mb-8" />
@@ -212,17 +257,59 @@ export function ComposeView({
           </div>
         )}
 
+        {draftError && (
+          <div className="mt-3 flex items-start gap-2.5 px-3.5 py-3 rounded-xl border border-white/[0.08] bg-white/[0.03]">
+            <Warning size={13} weight="light" className="text-bone/40 flex-shrink-0 mt-0.5" />
+            <span className="text-[12.5px] text-bone/55 leading-[1.6] font-light">
+              {draftError}
+            </span>
+          </div>
+        )}
+
         {/* 底部信息 */}
         <div className="mt-12 pt-6 border-t border-white/[0.06] flex items-center justify-between text-mono-cosmic text-bone/30">
-          <span className="inline-flex items-center gap-2">
+          <label className="inline-flex items-center gap-2 cursor-pointer hover:text-bone/50 transition-colors duration-500">
             <Paperclip size={11} weight="light" />
-            <span>0 个附件</span>
-          </span>
+            <span>{attachments.length > 0 ? `${attachments.length} 个附件` : "添加附件"}</span>
+            <input
+              type="file"
+              multiple
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? [])
+                setAttachments((prev) => [...prev, ...files])
+                e.target.value = ""
+              }}
+              className="hidden"
+              disabled={sent}
+            />
+          </label>
           <span className="inline-flex items-center gap-2">
             <TextT size={11} weight="light" />
             <span>{body.length} 字</span>
           </span>
         </div>
+        {attachments.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {attachments.map((file, idx) => (
+              <span
+                key={`${file.name}-${idx}`}
+                className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full border border-white/[0.08] bg-white/[0.02] text-bone/55"
+              >
+                <Paperclip size={9} weight="light" />
+                <span className="truncate max-w-[120px]">{file.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                  className="text-bone/30 hover:text-bone transition-colors duration-300"
+                  disabled={sent}
+                  aria-label={`移除 ${file.name}`}
+                >
+                  <X size={9} weight="bold" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
       </form>
     </motion.div>
   )
@@ -237,6 +324,7 @@ function Field({
   inputRef,
   mono,
   disabled,
+  fieldId,
 }: {
   label: string
   value: string
@@ -246,12 +334,13 @@ function Field({
   inputRef?: React.RefObject<HTMLInputElement | null>
   mono?: boolean
   disabled?: boolean
+  fieldId?: string
 }) {
   return (
     <div className="flex items-baseline gap-6 border-b border-white/[0.04] pb-2 focus-within:border-starlight/30 transition-colors duration-500">
-      <span className="text-mono-cosmic text-bone/35 w-16 flex-shrink-0">
+      <label htmlFor={fieldId} className="text-mono-cosmic text-bone/35 w-16 flex-shrink-0">
         {label}
-      </span>
+      </label>
       {readOnly ? (
         <span
           className={`flex-1 text-[14px] text-bone/45 ${
@@ -262,6 +351,7 @@ function Field({
         </span>
       ) : (
         <input
+          id={fieldId}
           ref={inputRef}
           type="text"
           value={value}

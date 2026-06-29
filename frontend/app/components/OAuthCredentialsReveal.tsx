@@ -177,7 +177,16 @@ export function OAuthCredentialsReveal({
                 {ceremony && (
                   <label className="flex items-center gap-2.5 cursor-pointer select-none group">
                     <span
+                      role="checkbox"
+                      aria-checked={acknowledged}
+                      tabIndex={0}
                       onClick={() => setAcknowledged((a) => !a)}
+                      onKeyDown={(e) => {
+                        if (e.key === " " || e.key === "Enter") {
+                          e.preventDefault()
+                          setAcknowledged((a) => !a)
+                        }
+                      }}
                       className={`relative w-4 h-4 rounded border transition-all duration-500 flex items-center justify-center ${
                         acknowledged
                           ? "border-starlight/60 bg-starlight/20"

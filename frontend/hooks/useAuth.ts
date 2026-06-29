@@ -66,6 +66,27 @@ export function useAuth() {
     return () => window.removeEventListener("storage", onStorage)
   }, [])
 
+  useEffect(() => {
+    if (!hydrated) return
+    const exp = readState().expiresAt
+    if (!exp) return
+    const check = () => {
+      const now = Date.now()
+      const remaining = exp - now
+      if (remaining <= 0) {
+        setToken(null)
+        window.localStorage.removeItem(EMAIL_KEY)
+        window.localStorage.removeItem(EXP_KEY)
+        window.localStorage.removeItem(STATUS_KEY)
+        setState({ token: null, email: null, status: null, expiresAt: null })
+        window.location.assign(`/auth/login?reason=expired`)
+      }
+    }
+    check()
+    const interval = window.setInterval(check, 60_000)
+    return () => window.clearInterval(interval)
+  }, [hydrated, state.expiresAt])
+
   /**
    * 登录。返回 LoginResponse 让调用方根据 status 决定跳转：
    *  - status === "pending" → 跳 /auth/set-password（前端会从 sessionStorage 取 activation_token）

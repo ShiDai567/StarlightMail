@@ -52,13 +52,13 @@ export function SiteNav() {
 
         <nav className="hidden md:flex items-center gap-7 ml-2">
           {links.map((l) => (
-            <a
+            <Link
               key={l.href}
               href={l.href}
               className="text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-500 tracking-wide"
             >
               {l.label}
-            </a>
+            </Link>
           ))}
         </nav>
 

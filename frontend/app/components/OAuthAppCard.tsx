@@ -75,6 +75,11 @@ export function OAuthAppCard({ app, href }: { app: OAuthApp; href: string }) {
               {SCOPE_LABELS[s]?.name.split(" · ")[0] ?? s}
             </span>
           ))}
+          {app.scopes.length > 4 && (
+            <span className="text-[10.5px] font-mono uppercase tracking-[0.18em] px-2 py-1 text-bone/30">
+              +{app.scopes.length - 4}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center justify-between pt-5 border-t border-white/[0.06]">

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { AnimatePresence, motion } from "motion/react"
 import { Lock, ArrowUpRight, Eye, EyeSlash, CaretDown, Check, Warning, ArrowsClockwise } from "@phosphor-icons/react"
 import { Button } from "./Button"
@@ -16,6 +16,8 @@ const domains: { value: string; cap: string; note: string }[] = [
 
 export function LoginForm() {
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const redirect = searchParams.get("redirect") || "/mail"
   const { login } = useAuth()
   const [username, setUsername] = useState("")
   const [domain, setDomain] = useState(domains[0].value)
@@ -64,11 +66,10 @@ export function LoginForm() {
       const email = `${username.trim()}@${domain}`
       const res = await login(email, password)
       if (res.status === "pending") {
-        // 首次登录 → 引导用户设置 webmail 密码
         router.push("/auth/set-password")
         return
       }
-      router.push("/mail")
+      router.push(redirect)
     } catch (e) {
       if (e instanceof ApiError) {
         if (e.code === "AUTH_FAILED") {
@@ -144,6 +145,7 @@ export function LoginForm() {
               open={openDD}
               setOpen={setOpenDD}
               domains={allDomains}
+              fieldId="login-username"
             />
             <PasswordField
               value={password}
@@ -151,12 +153,22 @@ export function LoginForm() {
               show={showPassword}
               onToggle={() => setShowPassword((v) => !v)}
               disabled={submitting}
+              fieldId="login-password"
             />
 
             <div className="flex items-center justify-between pt-1">
               <label className="flex items-center gap-2.5 text-[12.5px] text-bone/55 cursor-pointer select-none group">
                 <span
+                  role="checkbox"
+                  aria-checked={remember}
+                  tabIndex={0}
                   onClick={() => setRemember((v) => !v)}
+                  onKeyDown={(e) => {
+                    if (e.key === " " || e.key === "Enter") {
+                      e.preventDefault()
+                      setRemember((v) => !v)
+                    }
+                  }}
                   className={`relative w-4 h-4 rounded border transition-all duration-500 flex items-center justify-center ${
                     remember
                       ? "border-starlight/60 bg-starlight/20"
@@ -261,6 +273,7 @@ function UsernameField({
   open,
   setOpen,
   domains,
+  fieldId,
 }: {
   username: string
   onUsername: (v: string) => void
@@ -269,6 +282,7 @@ function UsernameField({
   open: boolean
   setOpen: (v: boolean) => void
   domains: { value: string; cap: string; note: string }[]
+  fieldId: string
 }) {
   const wrapRef = useRef<HTMLDivElement>(null)
 
@@ -294,7 +308,7 @@ function UsernameField({
 
   return (
     <div>
-      <label className="block text-mono-cosmic text-bone/40 mb-2.5">
+      <label htmlFor={fieldId} className="block text-mono-cosmic text-bone/40 mb-2.5">
         邮箱 · 用户名
       </label>
       <div
@@ -303,6 +317,7 @@ function UsernameField({
         className="group relative flex items-stretch h-12 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/40 focus-within:bg-white/[0.04] transition-all duration-500 overflow-visible"
       >
         <input
+          id={fieldId}
           type="text"
           value={username}
           onChange={(e) => onUsername(e.target.value)}
@@ -389,16 +404,18 @@ function PasswordField({
   show,
   onToggle,
   disabled,
+  fieldId,
 }: {
   value: string
   onChange: (v: string) => void
   show: boolean
   onToggle: () => void
   disabled?: boolean
+  fieldId: string
 }) {
   return (
     <div>
-      <label className="block text-mono-cosmic text-bone/40 mb-2.5">
+      <label htmlFor={fieldId} className="block text-mono-cosmic text-bone/40 mb-2.5">
         IMAP 授权码（首次登录）/ Webmail 密码（之后）
       </label>
       <div className={`group relative h-12 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/40 focus-within:bg-white/[0.04] transition-all duration-500 ${disabled ? "opacity-60" : ""}`}>
@@ -408,6 +425,7 @@ function PasswordField({
           className="absolute left-4 top-1/2 -translate-y-1/2 text-bone/40 group-focus-within:text-starlight transition-colors duration-500"
         />
         <input
+          id={fieldId}
           type={show ? "text" : "password"}
           value={value}
           onChange={(e) => onChange(e.target.value)}

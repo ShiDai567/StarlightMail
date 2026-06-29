@@ -332,6 +332,11 @@ function AuthorizedRow({
                 {s}
               </span>
             ))}
+            {app.scopes.length > 4 && (
+              <span className="font-mono uppercase tracking-[0.16em] text-bone/30">
+                +{app.scopes.length - 4}
+              </span>
+            )}
           </div>
         </div>
       </div>

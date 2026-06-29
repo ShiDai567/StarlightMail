@@ -24,7 +24,7 @@ export default function OAuthConsentPage() {
 function ConsentStage() {
   const router = useRouter()
   const params = useSearchParams()
-  const { isAuthenticated, hydrated, email, login } = useAuth()
+  const { isAuthenticated, hydrated, email } = useAuth()
 
   const clientId = params.get("client_id") ?? ""
   const redirectUri = params.get("redirect_uri") ?? ""
@@ -69,8 +69,14 @@ function ConsentStage() {
     }
   }, [clientId, redirectUri, scope, state])
 
+  const [denied, setDenied] = useState(false)
+
   const onApprove = async (approved: boolean) => {
     if (!clientId) return
+    if (!approved) {
+      setDenied(true)
+      return
+    }
     setSubmitting(true)
     try {
       const res = await oauthApi.submitAuthorization({
@@ -94,13 +100,47 @@ function ConsentStage() {
   if (!info) return null
 
   if (!hydrated || !isAuthenticated) {
+    const consentParams = new URLSearchParams()
+    consentParams.set("client_id", clientId)
+    if (redirectUri) consentParams.set("redirect_uri", redirectUri)
+    if (scope) consentParams.set("scope", scope)
+    if (state) consentParams.set("state", state)
+    if (responseType) consentParams.set("response_type", responseType)
+    const loginRedirect = `/auth/login?redirect=/oauth/consent?${consentParams.toString()}`
     return (
       <ConsentShell>
         <SignInToAuthorize
           clientName={info.client_name}
           onBack={() => router.replace("/")}
-          onLogin={() => login}
+          loginHref={loginRedirect}
         />
+      </ConsentShell>
+    )
+  }
+
+  if (denied) {
+    return (
+      <ConsentShell>
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
+          className="relative w-full max-w-[480px]"
+        >
+          <div className="relative glass-strong rounded-3xl p-8 md:p-10 overflow-hidden card-noise text-center">
+            <div className="text-mono-cosmic text-bone/45 mb-5">授权已拒绝</div>
+            <h1 className="text-display text-[clamp(1.625rem,3.2vw,2.125rem)] leading-[1.15] text-bone mb-4">
+              您拒绝了<span className="italic font-light text-starlight/90">本次授权</span>
+            </h1>
+            <p className="text-bone/55 text-[14px] leading-[1.85] font-light max-w-[40ch] mx-auto mb-7">
+              您的账户未被改变。该应用将无法访问您的 StarlightMail。
+            </p>
+            <div className="flex items-center justify-center gap-3">
+              <Button href="/" variant="inverted" size="md">回到夜空</Button>
+              <Button variant="ghost" size="md" onClick={() => setDenied(false)}>重新考虑</Button>
+            </div>
+          </div>
+        </motion.div>
       </ConsentShell>
     )
   }
@@ -269,11 +309,11 @@ function ConsentCard({
 function SignInToAuthorize({
   clientName,
   onBack,
-  onLogin,
+  loginHref,
 }: {
   clientName: string
   onBack: () => void
-  onLogin: () => void
+  loginHref: string
 }) {
   return (
     <motion.div
@@ -302,7 +342,7 @@ function SignInToAuthorize({
           请先用您的 StarlightMail 席位登录，再决定是否授权。
         </p>
         <div className="flex items-center justify-center gap-3">
-          <Button href="/auth/login" variant="inverted" size="lg">
+          <Button href={loginHref} variant="inverted" size="lg">
             登录席位
           </Button>
           <Button variant="ghost" size="lg" onClick={onBack}>

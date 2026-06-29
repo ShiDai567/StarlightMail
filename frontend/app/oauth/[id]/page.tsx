@@ -230,10 +230,11 @@ export default function OAuthDetailPage({ params }: { params: Promise<{ id: stri
                   />
                   <form onSubmit={onSave} className="mt-6 space-y-7">
                     <div>
-                      <label className="block text-mono-cosmic text-bone/40 mb-2.5">
+                      <label htmlFor="oauth-detail-name" className="block text-mono-cosmic text-bone/40 mb-2.5">
                         名称
                       </label>
                       <input
+                        id="oauth-detail-name"
                         type="text"
                         value={name}
                         disabled={!editing}
@@ -242,10 +243,11 @@ export default function OAuthDetailPage({ params }: { params: Promise<{ id: stri
                       />
                     </div>
                     <div>
-                      <label className="block text-mono-cosmic text-bone/40 mb-2.5">
+                      <label htmlFor="oauth-detail-desc" className="block text-mono-cosmic text-bone/40 mb-2.5">
                         描述
                       </label>
                       <textarea
+                        id="oauth-detail-desc"
                         value={description}
                         disabled={!editing}
                         onChange={(e) => setDescription(e.target.value)}
@@ -254,10 +256,11 @@ export default function OAuthDetailPage({ params }: { params: Promise<{ id: stri
                       />
                     </div>
                     <div>
-                      <label className="block text-mono-cosmic text-bone/40 mb-2.5">
+                      <label htmlFor="oauth-detail-redirect" className="block text-mono-cosmic text-bone/40 mb-2.5">
                         回调地址
                       </label>
                       <input
+                        id="oauth-detail-redirect"
                         type="url"
                         value={redirectUri}
                         disabled={!editing}
@@ -581,10 +584,11 @@ function DeleteDialog({
         <p className="text-bone/60 text-[13.5px] leading-[1.85] font-light mb-5">
           此动作不可撤销 — 该 client_secret 与所有已签发的 access_token 将立即失效。
         </p>
-        <label className="block text-mono-cosmic text-bone/40 mb-2.5">
+        <label htmlFor="oauth-delete-confirm" className="block text-mono-cosmic text-bone/40 mb-2.5">
           输入应用名以确认
         </label>
         <input
+          id="oauth-delete-confirm"
           type="text"
           value={typed}
           onChange={(e) => setTyped(e.target.value)}

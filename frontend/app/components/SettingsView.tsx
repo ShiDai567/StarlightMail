@@ -10,6 +10,8 @@ import {
   SignOut,
   Key,
   User,
+  Eye,
+  EyeSlash,
 } from "@phosphor-icons/react"
 import { authApi } from "@/lib/mailApi"
 import { ApiError, mediaUrl } from "@/lib/api"
@@ -51,6 +53,10 @@ export function SettingsView({ onClose, onLogout, onProfileUpdate }: Props) {
   const [pwdSaving, setPwdSaving] = useState(false)
   const [pwdSaved, setPwdSaved] = useState(false)
   const [pwdError, setPwdError] = useState<string | null>(null)
+  const [showPwdOld, setShowPwdOld] = useState(false)
+  const [showPwdNew, setShowPwdNew] = useState(false)
+  const [showPwdConfirm, setShowPwdConfirm] = useState(false)
+  const [logoutConfirm, setLogoutConfirm] = useState(false)
 
   // 加载 profile
   useEffect(() => {
@@ -258,6 +264,7 @@ export function SettingsView({ onClose, onLogout, onProfileUpdate }: Props) {
                     昵称
                   </span>
                   <input
+                    id="settings-nickname"
                     type="text"
                     value={nickname}
                     onChange={(e) => setNickname(e.target.value)}
@@ -292,24 +299,34 @@ export function SettingsView({ onClose, onLogout, onProfileUpdate }: Props) {
               <div className="mt-4 space-y-4">
                 <FieldInput
                   label="当前密码"
-                  type="password"
+                  type={showPwdOld ? "text" : "password"}
                   value={oldPwd}
                   onChange={setOldPwd}
                   placeholder="输入当前密码"
+                  fieldId="settings-old-pwd"
+                  onToggleVisibility={() => setShowPwdOld((v) => !v)}
+                  showPassword={showPwdOld}
                 />
                 <FieldInput
                   label="新密码"
-                  type="password"
+                  type={showPwdNew ? "text" : "password"}
                   value={newPwd}
                   onChange={setNewPwd}
                   placeholder="至少 8 位"
+                  fieldId="settings-new-pwd"
+                  onToggleVisibility={() => setShowPwdNew((v) => !v)}
+                  showPassword={showPwdNew}
                 />
+                <StrengthMeter score={scoreStrength(newPwd)} />
                 <FieldInput
                   label="确认密码"
-                  type="password"
+                  type={showPwdConfirm ? "text" : "password"}
                   value={newPwdConfirm}
                   onChange={setNewPwdConfirm}
                   placeholder="再次输入新密码"
+                  fieldId="settings-confirm-pwd"
+                  onToggleVisibility={() => setShowPwdConfirm((v) => !v)}
+                  showPassword={showPwdConfirm}
                 />
                 {pwdError && (
                   <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-xl border border-starlight/25 bg-starlight/[0.05]">
@@ -353,13 +370,32 @@ export function SettingsView({ onClose, onLogout, onProfileUpdate }: Props) {
 
             {/* ── 退出登录 ── */}
             <section>
-              <button
-                onClick={handleLogout}
-                className="inline-flex items-center gap-2.5 h-10 px-5 rounded-full border border-white/[0.08] bg-white/[0.02] text-bone/60 hover:text-bone hover:border-white/[0.16] hover:bg-white/[0.04] transition-all duration-500 text-[13px]"
-              >
-                <SignOut size={14} weight="light" />
-                <span>退出登录</span>
-              </button>
+              {logoutConfirm ? (
+                <div className="flex items-center gap-4">
+                  <span className="text-[13px] text-bone/65 font-light">确认退出？</span>
+                  <button
+                    onClick={handleLogout}
+                    className="inline-flex items-center gap-2.5 h-10 px-5 rounded-full border border-starlight/25 bg-starlight/[0.06] text-starlight hover:bg-starlight/[0.12] transition-all duration-500 text-[13px]"
+                  >
+                    <SignOut size={14} weight="light" />
+                    <span>确认退出</span>
+                  </button>
+                  <button
+                    onClick={() => setLogoutConfirm(false)}
+                    className="text-[12.5px] text-bone/45 hover:text-bone transition-colors duration-500"
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setLogoutConfirm(true)}
+                  className="inline-flex items-center gap-2.5 h-10 px-5 rounded-full border border-white/[0.08] bg-white/[0.02] text-bone/60 hover:text-bone hover:border-white/[0.16] hover:bg-white/[0.04] transition-all duration-500 text-[13px]"
+                >
+                  <SignOut size={14} weight="light" />
+                  <span>退出登录</span>
+                </button>
+              )}
             </section>
           </div>
         )}
@@ -383,25 +419,81 @@ function FieldInput({
   value,
   onChange,
   placeholder,
+  fieldId,
+  onToggleVisibility,
+  showPassword,
 }: {
   label: string
   type: string
   value: string
   onChange: (v: string) => void
   placeholder: string
+  fieldId?: string
+  onToggleVisibility?: () => void
+  showPassword?: boolean
 }) {
   return (
     <div className="flex items-baseline gap-6 border-b border-white/[0.04] pb-2 focus-within:border-starlight/30 transition-colors duration-500">
-      <span className="text-mono-cosmic text-bone/35 w-16 flex-shrink-0 text-[12px]">
+      <label htmlFor={fieldId} className="text-mono-cosmic text-bone/35 w-16 flex-shrink-0 text-[12px]">
         {label}
+      </label>
+      <div className="flex-1 relative">
+        <input
+          id={fieldId}
+          type={type}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          className="w-full bg-transparent text-[14px] text-bone placeholder:text-bone/25 focus:outline-none pr-8"
+        />
+        {onToggleVisibility && (
+          <button
+            type="button"
+            onClick={onToggleVisibility}
+            className="absolute right-0 top-1/2 -translate-y-1/2 text-bone/40 hover:text-starlight transition-colors duration-500"
+            aria-label={showPassword ? "隐藏密码" : "显示密码"}
+          >
+            {showPassword ? <EyeSlash size={14} weight="light" /> : <Eye size={14} weight="light" />}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function scoreStrength(pwd: string): number {
+  if (!pwd) return 0
+  let s = 0
+  if (pwd.length >= 8) s++
+  if (pwd.length >= 12) s++
+  if (/[A-Z]/.test(pwd) && /[a-z]/.test(pwd)) s++
+  if (/\d/.test(pwd) && /[^A-Za-z0-9]/.test(pwd)) s++
+  return Math.min(4, s)
+}
+
+function StrengthMeter({ score }: { score: number }) {
+  const labels = ["极弱", "稍弱", "可以", "较强", "极佳"]
+  const color =
+    score >= 4
+      ? "bg-starlight"
+      : score >= 3
+      ? "bg-starlight/70"
+      : score >= 2
+      ? "bg-starlight/40"
+      : score >= 1
+      ? "bg-starlight/25"
+      : "bg-white/10"
+  return (
+    <div className="-mt-2 flex items-center gap-2">
+      <div className="flex-1 h-px bg-white/[0.06] relative overflow-hidden">
+        <div
+          className={`h-px ${color} transition-all duration-500`}
+          style={{ width: `${(score / 4) * 100}%` }}
+        />
+      </div>
+      <span className="text-mono-cosmic text-bone/40 text-[10.5px] w-10 text-right">
+        {score > 0 ? labels[score - 1] : ""}
       </span>
-      <input
-        type={type}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="flex-1 bg-transparent text-[14px] text-bone placeholder:text-bone/25 focus:outline-none"
-      />
     </div>
   )
 }

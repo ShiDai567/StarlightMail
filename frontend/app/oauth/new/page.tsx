@@ -92,8 +92,10 @@ export default function OAuthNewPage() {
                         label="名称"
                         required
                         hint="您的应用对外的称呼 · 用户在授权页会看到"
+                        fieldId="oauth-new-name"
                       >
                         <input
+                          id="oauth-new-name"
                           type="text"
                           value={name}
                           onChange={(e) => setName(e.target.value)}
@@ -106,8 +108,10 @@ export default function OAuthNewPage() {
                       <Field
                         label="描述"
                         hint="一句话讲清它要做的事 · 用户授权前会先读这段"
+                        fieldId="oauth-new-desc"
                       >
                         <textarea
+                          id="oauth-new-desc"
                           value={description}
                           onChange={(e) => setDescription(e.target.value)}
                           rows={3}
@@ -125,8 +129,10 @@ export default function OAuthNewPage() {
                         required
                         mono
                         hint="授权码将发送到此地址 · 须以 https:// 开头（开发期可用 http://localhost）"
+                        fieldId="oauth-new-redirect"
                       >
                         <input
+                          id="oauth-new-redirect"
                           type="url"
                           value={redirectUri}
                           onChange={(e) => setRedirectUri(e.target.value)}
@@ -242,17 +248,19 @@ function Field({
   required,
   mono,
   children,
+  fieldId,
 }: {
   label: string
   hint?: string
   required?: boolean
   mono?: boolean
   children: React.ReactNode
+  fieldId?: string
 }) {
   return (
     <div>
       <div className="flex items-baseline justify-between mb-2.5">
-        <label className={`text-mono-cosmic text-bone/40 inline-flex items-center gap-1.5 ${mono ? "" : ""}`}>
+        <label className="text-mono-cosmic text-bone/40 inline-flex items-center gap-1.5" htmlFor={fieldId}>
           {label}
           {required && <Asterisk size={9} weight="bold" className="text-starlight/70" />}
         </label>
@@ -372,6 +380,16 @@ function RevealStage({
               className="text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-500 inline-flex items-center gap-2"
             >
               <span
+                role="checkbox"
+                aria-checked={acknowledged}
+                tabIndex={0}
+                onClick={onAcknowledge}
+                onKeyDown={(e) => {
+                  if (e.key === " " || e.key === "Enter") {
+                    e.preventDefault()
+                    onAcknowledge()
+                  }
+                }}
                 className={`w-4 h-4 rounded border flex items-center justify-center transition-all duration-500 ${
                   acknowledged
                     ? "border-starlight/60 bg-starlight/20"

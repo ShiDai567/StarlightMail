@@ -134,7 +134,7 @@ export function MailList({
       {/* List */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto pb-2">
         {loading && items.length === 0 ? (
-          <SkeletonList />
+          <SkeletonList count={total > 0 ? Math.min(total, 10) : 5} />
         ) : items.length === 0 ? (
           <div className="px-6 py-20 text-center">
             <div className="text-display italic font-light text-bone/60 text-lg mb-2">
@@ -282,10 +282,10 @@ function LoadMore({
   )
 }
 
-function SkeletonList() {
+function SkeletonList({ count = 5 }: { count?: number }) {
   return (
     <ul>
-      {[0, 1, 2, 3, 4].map((i) => (
+      {Array.from({ length: count }, (_, i) => (
         <li
           key={i}
           className="px-4 md:px-6 py-3.5 md:py-4 border-b border-white/[0.04]"

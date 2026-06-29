@@ -12,11 +12,20 @@ import { mailApi, detailToEmail } from "@/lib/mailApi"
 import { useAuth } from "./useAuth"
 import type { Email, FolderId } from "@/app/data"
 
-const cache = new Map<string, Email>()
+const CACHE_TTL = 5 * 60 * 1000
+const cache = new Map<string, { email: Email; at: number }>()
+
+export function invalidateEmailCache(id?: string) {
+  if (id) {
+    cache.delete(id)
+  } else {
+    cache.clear()
+  }
+}
 
 export function useEmailDetail(id: string | null, folder: FolderId) {
   const { isAuthenticated, hydrated } = useAuth()
-  const [email, setEmail] = useState<Email | null>(id ? cache.get(id) ?? null : null)
+  const [email, setEmail] = useState<Email | null>(id ? (cache.get(id)?.email ?? null) : null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -27,10 +36,11 @@ export function useEmailDetail(id: string | null, folder: FolderId) {
       return
     }
     const cached = cache.get(id)
-    if (cached) {
-      setEmail(cached)
+    if (cached && Date.now() - cached.at < CACHE_TTL) {
+      setEmail(cached.email)
       return
     }
+    cache.delete(id)
     let cancelled = false
     setLoading(true)
     setError(null)
@@ -39,7 +49,7 @@ export function useEmailDetail(id: string | null, folder: FolderId) {
         const detail = await mailApi.getMessage(Number(id))
         if (cancelled) return
         const full = detailToEmail(detail, folder)
-        cache.set(id, full)
+        cache.set(id, { email: full, at: Date.now() })
         setEmail(full)
       } catch (e) {
         if (!cancelled) {

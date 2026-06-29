@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 
 /**
  * Liquid nebula — WebGL fragment shader on a small render-target canvas
@@ -101,12 +101,16 @@ void main() {
 export function Nebula() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animationRef = useRef<number>(0)
+  const [noWebGL, setNoWebGL] = useState(false)
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const gl = canvas.getContext("webgl", { antialias: false, alpha: false })
-    if (!gl) return
+    if (!gl) {
+      setNoWebGL(true)
+      return
+    }
 
     const compile = (type: number, src: string) => {
       const s = gl.createShader(type)!
@@ -176,6 +180,19 @@ export function Nebula() {
       window.removeEventListener("resize", resize)
     }
   }, [])
+
+  if (noWebGL) {
+    return (
+      <div
+        className="fixed inset-0 z-0 pointer-events-none"
+        aria-hidden
+        style={{
+          background:
+            "radial-gradient(ellipse 80% 60% at 20% 0%, rgba(184, 168, 217, 0.08) 0%, transparent 50%), radial-gradient(ellipse 60% 50% at 80% 30%, rgba(143, 168, 199, 0.06) 0%, transparent 50%), radial-gradient(ellipse 50% 40% at 50% 100%, rgba(212, 182, 140, 0.05) 0%, transparent 50%)",
+        }}
+      />
+    )
+  }
 
   return (
     <canvas

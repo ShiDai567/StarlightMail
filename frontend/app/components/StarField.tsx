@@ -23,7 +23,7 @@ export function StarField({ density = 120 }: { density?: number }) {
     const ctx = canvas.getContext("2d")
     if (!ctx) return
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    let dpr = Math.min(window.devicePixelRatio || 1, 2)
     let width = 0
     let height = 0
 
@@ -40,6 +40,7 @@ export function StarField({ density = 120 }: { density?: number }) {
     }
 
     const resize = () => {
+      dpr = Math.min(window.devicePixelRatio || 1, 2)
       width = window.innerWidth
       height = window.innerHeight
       canvas.width = width * dpr

@@ -169,6 +169,7 @@ export function SetPasswordForm({ activationToken, email, expiresIn = 600 }: Pro
               onToggle={() => setShowPwd((v) => !v)}
               disabled={submitting || secondsLeft <= 0}
               autoFocus
+              fieldId="set-pwd-new"
             />
             <StrengthMeter score={strength} />
             <PasswordField
@@ -178,6 +179,7 @@ export function SetPasswordForm({ activationToken, email, expiresIn = 600 }: Pro
               show={showPwd}
               onToggle={() => setShowPwd((v) => !v)}
               disabled={submitting || secondsLeft <= 0}
+              fieldId="set-pwd-confirm"
             />
             {confirm.length > 0 && confirm !== pwd && (
               <div className="text-[12px] text-starlight/80 -mt-2">两次输入不一致</div>
@@ -241,6 +243,7 @@ function PasswordField({
   onToggle,
   disabled,
   autoFocus,
+  fieldId,
 }: {
   label: string
   value: string
@@ -249,10 +252,11 @@ function PasswordField({
   onToggle: () => void
   disabled?: boolean
   autoFocus?: boolean
+  fieldId?: string
 }) {
   return (
     <div>
-      <label className="block text-mono-cosmic text-bone/40 mb-2.5">{label}</label>
+      <label htmlFor={fieldId} className="block text-mono-cosmic text-bone/40 mb-2.5">{label}</label>
       <div
         className={`group relative h-12 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/40 focus-within:bg-white/[0.04] transition-all duration-500 ${
           disabled ? "opacity-60" : ""
@@ -264,6 +268,7 @@ function PasswordField({
           className="absolute left-4 top-1/2 -translate-y-1/2 text-bone/40 group-focus-within:text-starlight transition-colors duration-500"
         />
         <input
+          id={fieldId}
           type={show ? "text" : "password"}
           value={value}
           onChange={(e) => onChange(e.target.value)}

@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { useEffect, useRef, useState } from "react"
 import { motion, useReducedMotion } from "motion/react"
 import { MagnifyingGlass, Bell, PenNib, ArrowsClockwise } from "@phosphor-icons/react"
 import { mediaUrl } from "@/lib/api"
@@ -19,6 +20,19 @@ interface Props {
 
 export function MailTopbar({ query, onQuery, onCompose, composing, onSync, syncing, onSettings, avatarUrl, nickname }: Props) {
   const reduce = useReducedMotion()
+  const searchRef = useRef<HTMLInputElement>(null)
+  const [notifOpen, setNotifOpen] = useState(false)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+        e.preventDefault()
+        searchRef.current?.focus()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
   return (
     <motion.header
       initial={reduce ? false : { y: -16, opacity: 0 }}
@@ -51,6 +65,7 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
               className="absolute left-4 top-1/2 -translate-y-1/2 text-bone/40 group-focus-within:text-starlight transition-colors duration-500"
             />
             <input
+              ref={searchRef}
               type="text"
               value={query}
               onChange={(e) => onQuery(e.target.value)}
@@ -99,11 +114,20 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
             />
           </button>
 
-          <div className="hidden md:block">
-            <IconButton aria-label="通知">
+          <div className="hidden md:block relative">
+            <IconButton
+              aria-label="通知"
+              onClick={() => setNotifOpen((v) => !v)}
+            >
               <Bell size={15} weight="light" />
               <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)]" />
             </IconButton>
+            {notifOpen && (
+              <div className="absolute right-0 top-full mt-2 w-72 glass-strong rounded-xl p-4 card-noise z-50">
+                <div className="text-mono-cosmic text-bone/40 mb-2">通知</div>
+                <p className="text-bone/50 text-[13px] font-light leading-[1.7]">暂无新通知</p>
+              </div>
+            )}
           </div>
 
           <Avatar onClick={onSettings} avatarUrl={avatarUrl} nickname={nickname} />
