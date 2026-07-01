@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import threading
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
@@ -126,7 +127,6 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
         encrypted_imap_pwd = encrypt(password)
 
         if user is None:
-            # 首次登录：创建 pending 用户
             user = User.objects.create(
                 email_address=email_normalized,
                 imap_password_encrypted=encrypted_imap_pwd,
@@ -135,12 +135,23 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
             )
             logger.info("Created pending user %s", email_normalized)
 
-            # 预创建 5 个标准文件夹占位，确保前端侧边栏立即可见
             try:
                 from apps.mail.services import IMAPMailService
                 IMAPMailService._ensure_default_folders(user)
             except Exception as e:
                 logger.warning("Failed to pre-create default folders: %s", e)
+        elif user.status == User.STATUS_ACTIVE:
+            if user.webmail_password_hash:
+                if not check_password(password, user.webmail_password_hash):
+                    raise InvalidCredentials(
+                        "authentication_failed",
+                        "邮箱或授权码错误",
+                    )
+            user.imap_password_encrypted = encrypted_imap_pwd
+            user.save(update_fields=["imap_password_encrypted"])
+        elif user.status == User.STATUS_PENDING:
+            user.imap_password_encrypted = encrypted_imap_pwd
+            user.save(update_fields=["imap_password_encrypted"])
         elif user.status == User.STATUS_DISABLED or not user.is_active:
             raise AccountDisabled("account_disabled", "账号已被禁用")
 
@@ -157,11 +168,15 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
         user.last_login_at = timezone.now()
         user.save(update_fields=["last_login_at"])
 
-    # ---- 4. 异步首次全量同步（不阻塞登录） -----------------------------
-    try:
-        IMAPMailService.bootstrap_for_user(user=user, password=password)
-    except Exception as e:
-        logger.warning("Initial sync failed for %s: %s", email_normalized, e)
+    # ---- 4. 后台首次全量同步（不阻塞登录） -----------------------------
+    def _bg_bootstrap():
+        try:
+            IMAPMailService.bootstrap_for_user(user=user, password=password)
+        except Exception as e:
+            logger.warning("Initial sync failed for %s: %s", email_normalized, e)
+
+    t = threading.Thread(target=_bg_bootstrap, daemon=True)
+    t.start()
 
     # ---- 5. pending → 颁发 activation_token ----------------------------
     if user.status == User.STATUS_PENDING:

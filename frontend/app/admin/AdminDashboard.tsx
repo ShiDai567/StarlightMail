@@ -22,6 +22,7 @@ import {
   CaretDown,
   ArrowUpRight,
   Clock,
+  ChartLine,
 } from "@phosphor-icons/react"
 import { useAdminAuth } from "@/hooks/useAdminAuth"
 import { adminApi, type AdminUser, type AdminOAuthApp, type DashboardStats, type SystemMetrics, type PaginatedUsers } from "@/lib/adminApi"
@@ -102,7 +103,7 @@ export function AdminDashboard() {
     { key: "overview", label: "总览", icon: ChartBar },
     { key: "users", label: "用户", icon: Users },
     { key: "oauth", label: "OAuth 应用", icon: Key },
-    { key: "metrics", label: "指标", icon: ChartBar },
+    { key: "metrics", label: "指标", icon: ChartLine },
   ]
 
   return (
@@ -119,10 +120,12 @@ export function AdminDashboard() {
             <span className="text-display text-lg text-bone tracking-tight">StarlightMail</span>
           </Link>
 
-          <div className="hidden md:flex items-center gap-1 ml-4">
+          <div className="hidden md:flex items-center gap-1 ml-4" role="tablist" aria-label="管理面板">
             {tabs.map((t) => (
               <button
                 key={t.key}
+                role="tab"
+                aria-selected={tab === t.key}
                 onClick={() => setTab(t.key)}
                 className={`relative h-9 px-3.5 text-[12.5px] tracking-wide transition-colors duration-500 rounded-lg flex items-center gap-2 ${
                   tab === t.key ? "text-bone bg-white/[0.05]" : "text-bone/45 hover:text-bone/70"
@@ -152,10 +155,12 @@ export function AdminDashboard() {
           </div>
         </div>
 
-        <div className="md:hidden flex items-center gap-1 px-4 pb-2 overflow-x-auto">
+        <div className="md:hidden flex items-center gap-1 px-4 pb-2 overflow-x-auto" role="tablist" aria-label="管理面板">
           {tabs.map((t) => (
             <button
               key={t.key}
+              role="tab"
+              aria-selected={tab === t.key}
               onClick={() => setTab(t.key)}
               className={`flex-shrink-0 h-8 px-3 text-[12px] tracking-wide transition-colors duration-500 rounded-lg flex items-center gap-1.5 ${
                 tab === t.key ? "text-bone bg-white/[0.05]" : "text-bone/45"
@@ -390,19 +395,24 @@ function UsersTab({
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveOk, setSaveOk] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   const handleSearch = () => onLoad(1, search)
 
   const handleUpdate = async (id: number, payload: Partial<AdminUser>) => {
     setSaving(true)
     setSaveOk(false)
+    setSaveError(null)
     try {
       await adminApi.updateUser(id, payload)
       setSaveOk(true)
       setEditingUser(null)
       onLoad(users?.page ?? 1, search)
       setTimeout(() => setSaveOk(false), 2000)
-    } catch {}
+    } catch (e) {
+      const msg = e instanceof ApiError ? e.message : "保存失败，请重试"
+      setSaveError(msg)
+    }
     setSaving(false)
   }
 
@@ -450,13 +460,20 @@ function UsersTab({
         </div>
       )}
 
+      {saveError && (
+        <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-white/[0.15] bg-white/[0.03] mb-6 text-[12.5px] text-bone/70">
+          <Warning size={13} weight="light" />
+          <span>{saveError}</span>
+        </div>
+      )}
+
       {!users ? (
         <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="glass rounded-xl p-5 h-[64px] animate-pulse" style={{ animationDelay: `${i * 40}ms` }} />
           ))}
         </div>
-      ) : users.users.length === 0 ? (
+      ) : !users.users?.length ? (
         <div className="glass rounded-2xl p-10 text-center card-noise relative overflow-hidden">
           <div className="text-bone/50 text-[13px] font-light">没有找到匹配的用户</div>
         </div>
@@ -691,26 +708,26 @@ function MetricsTab({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-5 mb-12">
-        <StatCard label="待激活" value={metrics.usersByStatus.pending} />
-        <StatCard label="已激活" value={metrics.usersByStatus.active} />
-        <StatCard label="已禁用" value={metrics.usersByStatus.disabled} />
+        <StatCard label="待激活" value={metrics.usersByStatus?.pending ?? 0} />
+        <StatCard label="已激活" value={metrics.usersByStatus?.active ?? 0} />
+        <StatCard label="已禁用" value={metrics.usersByStatus?.disabled ?? 0} />
       </div>
 
       <SectionEyebrow label="每日新增用户" />
       <div className="glass rounded-2xl p-6 mb-10 card-noise relative overflow-hidden">
-        <MiniBarChart data={metrics.usersByDay} />
+        <MiniBarChart data={metrics.usersByDay ?? []} />
       </div>
 
       <SectionEyebrow label="每日新增 OAuth 应用" />
       <div className="glass rounded-2xl p-6 mb-10 card-noise relative overflow-hidden">
-        <MiniBarChart data={metrics.oauthAppsByDay} />
+        <MiniBarChart data={metrics.oauthAppsByDay ?? []} />
       </div>
 
       <SectionEyebrow label="实时" />
       <div className="glass rounded-2xl p-6 card-noise relative overflow-hidden">
         <div className="flex items-center gap-4">
           <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)] animate-pulse" />
-          <span className="text-[14px] text-bone/80 font-light">{metrics.activeSessionsCount} 个活跃会话</span>
+          <span className="text-[14px] text-bone/80 font-light">{metrics.activeSessionsCount ?? 0} 个活跃会话</span>
         </div>
       </div>
     </motion.div>
@@ -847,15 +864,18 @@ function EditUserModal({
             <div className="space-y-5">
               <div>
                 <label className="text-mono-cosmic text-bone/40 mb-2 block">状态</label>
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as AdminUser["status"])}
-                  className="w-full h-10 px-3 rounded-xl border border-white/[0.08] bg-white/[0.02] text-bone text-[13px] focus:outline-none focus:border-starlight/40 transition-colors duration-500 appearance-none"
-                >
-                  <option value="active">已激活</option>
-                  <option value="pending">待激活</option>
-                  <option value="disabled">已禁用</option>
-                </select>
+                <div className="relative">
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value as AdminUser["status"])}
+                    className="w-full h-10 px-3 pr-9 rounded-xl border border-white/[0.08] bg-white/[0.02] text-bone text-[13px] focus:outline-none focus:border-starlight/40 transition-colors duration-500 appearance-none"
+                  >
+                    <option value="active">已激活</option>
+                    <option value="pending">待激活</option>
+                    <option value="disabled">已禁用</option>
+                  </select>
+                  <CaretDown size={12} weight="bold" className="absolute right-3 top-1/2 -translate-y-1/2 text-bone/40 pointer-events-none" />
+                </div>
               </div>
 
               <div className="flex items-center justify-between">
@@ -865,10 +885,10 @@ function EditUserModal({
                   role="switch"
                   aria-checked={isStaff}
                   onClick={() => setIsStaff(!isStaff)}
-                  className={`relative w-10 h-6 rounded-full transition-colors duration-500 ${isStaff ? "bg-starlight" : "bg-white/[0.1]"}`}
+                  className={`relative w-12 h-7 rounded-full transition-colors duration-500 min-w-[44px] min-h-[28px] ${isStaff ? "bg-starlight" : "bg-white/[0.1]"}`}
                 >
                   <span
-                    className={`absolute top-0.5 w-5 h-5 rounded-full bg-bone transition-transform duration-500 ${isStaff ? "translate-x-[18px]" : "translate-x-0.5"}`}
+                    className={`absolute top-1 w-5 h-5 rounded-full bg-bone transition-transform duration-500 ${isStaff ? "translate-x-[22px]" : "translate-x-1"}`}
                   />
                 </button>
               </div>
@@ -880,10 +900,10 @@ function EditUserModal({
                   role="switch"
                   aria-checked={isActive}
                   onClick={() => setIsActive(!isActive)}
-                  className={`relative w-10 h-6 rounded-full transition-colors duration-500 ${isActive ? "bg-starlight" : "bg-white/[0.1]"}`}
+                  className={`relative w-12 h-7 rounded-full transition-colors duration-500 min-w-[44px] min-h-[28px] ${isActive ? "bg-starlight" : "bg-white/[0.1]"}`}
                 >
                   <span
-                    className={`absolute top-0.5 w-5 h-5 rounded-full bg-bone transition-transform duration-500 ${isActive ? "translate-x-[18px]" : "translate-x-0.5"}`}
+                    className={`absolute top-1 w-5 h-5 rounded-full bg-bone transition-transform duration-500 ${isActive ? "translate-x-[22px]" : "translate-x-1"}`}
                   />
                 </button>
               </div>
@@ -914,8 +934,9 @@ function MiniBarChart({ data }: { data: { date: string; count: number }[] }) {
     return <div className="text-bone/40 text-[12.5px] font-light py-8 text-center">暂无数据</div>
   }
   const max = Math.max(...data.map((d) => d.count), 1)
+  const summary = data.map((d) => `${d.date}: ${d.count}`).join(", ")
   return (
-    <div className="flex items-end gap-1 h-[120px]">
+    <div className="flex items-end gap-1 h-[120px]" role="img" aria-label={`趋势图: ${summary}`}>
       {data.map((d, i) => {
         const pct = (d.count / max) * 100
         return (
@@ -927,6 +948,7 @@ function MiniBarChart({ data }: { data: { date: string; count: number }[] }) {
                 background: `linear-gradient(180deg, rgba(212,182,140,0.6) 0%, rgba(212,182,140,0.15) 100%)`,
               }}
               title={`${d.date}: ${d.count}`}
+              aria-hidden="true"
             />
           </div>
         )

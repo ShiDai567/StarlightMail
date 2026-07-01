@@ -27,31 +27,6 @@ export function LoginForm() {
   const [password, setPassword] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<{ code: "AUTH" | "NETWORK" | "OTHER"; message: string } | null>(null)
-  const [remoteDomains, setRemoteDomains] = useState<string[] | null>(null)
-
-  useEffect(() => {
-    // 域名探测接口（doc/pro.md 之外，作为后端能力探测）
-    let cancelled = false
-    mailApi
-      .listFolders()
-      .then(() => {
-        // 拿到 folders 即说明 token / 至少匿名握手通了；具体域名后端从 config.yaml 读
-      })
-      .catch(() => {
-        /* 网络失败时仍可登录，不阻塞 */
-      })
-    // 兼容旧接口
-    void cancelled
-  }, [])
-
-  const allDomains =
-    remoteDomains && remoteDomains.length > 0
-      ? remoteDomains.map((v) => ({
-          value: v,
-          cap: v,
-          note: domains.find((d) => d.value === v)?.note ?? "邮箱",
-        }))
-      : domains
 
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -64,7 +39,7 @@ export function LoginForm() {
     setError(null)
     try {
       const email = `${username.trim()}@${domain}`
-      const res = await login(email, password)
+      const res = await login(email, password, remember)
       if (res.status === "pending") {
         router.push("/auth/set-password")
         return
@@ -144,7 +119,7 @@ export function LoginForm() {
               onDomain={setDomain}
               open={openDD}
               setOpen={setOpenDD}
-              domains={allDomains}
+              domains={domains}
               fieldId="login-username"
             />
             <PasswordField
@@ -196,12 +171,13 @@ export function LoginForm() {
                 </span>
                 <span>在窗前等我</span>
               </label>
-              <a
-                href="#"
-                className="text-[12.5px] text-bone/50 hover:text-bone transition-colors duration-500"
+              {/* TODO: 密码重置功能待后端实现 /auth/forgot-password 端点 */}
+              <span
+                className="text-[12.5px] text-bone/30 cursor-default select-none"
+                aria-disabled="true"
               >
                 忘了来时的路？
-              </a>
+              </span>
             </div>
 
             <AnimatePresence>
@@ -247,17 +223,17 @@ export function LoginForm() {
 
           <div className="mt-9 pt-7 border-t border-white/[0.06] flex items-center justify-between text-[12.5px]">
             <span className="text-bone/45">还没有席位？</span>
-            <Link
-              href="#"
-              className="group inline-flex items-center gap-1.5 text-bone/70 hover:text-bone transition-colors duration-500"
+            {/* TODO: 注册功能待后端实现注册端点 */}
+            <span
+              className="group inline-flex items-center gap-1.5 text-bone/30 cursor-default select-none"
+              aria-disabled="true"
             >
               <span>申请入会</span>
               <ArrowUpRight
                 size={12}
                 weight="light"
-                className="transition-transform duration-500 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
               />
-            </Link>
+            </span>
           </div>
         </div>
       </div>

@@ -47,7 +47,13 @@ def _get_fernet() -> Fernet:
                 e,
             )
 
-    # 兜底：基于 SECRET_KEY 派生（仅供开发 / 单实例部署）
+    if not settings.DEBUG:
+        logger.critical(
+            "STARLIGHT_FERNET_KEY not configured in production! "
+            "IMAP passwords are encrypted with a derived key from SECRET_KEY. "
+            "Set STARLIGHT_FERNET_KEY immediately."
+        )
+
     _FERNET = Fernet(_derive_fernet_key(settings.SECRET_KEY))
     return _FERNET
 

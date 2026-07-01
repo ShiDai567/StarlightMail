@@ -16,9 +16,10 @@ interface Props {
   onSettings?: () => void
   avatarUrl?: string
   nickname?: string
+  hasNotifications?: boolean
 }
 
-export function MailTopbar({ query, onQuery, onCompose, composing, onSync, syncing, onSettings, avatarUrl, nickname }: Props) {
+export function MailTopbar({ query, onQuery, onCompose, composing, onSync, syncing, onSettings, avatarUrl, nickname, hasNotifications }: Props) {
   const reduce = useReducedMotion()
   const searchRef = useRef<HTMLInputElement>(null)
   const [notifOpen, setNotifOpen] = useState(false)
@@ -120,7 +121,9 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
               onClick={() => setNotifOpen((v) => !v)}
             >
               <Bell size={15} weight="light" />
-              <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)]" />
+              {hasNotifications && (
+                <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)]" />
+              )}
             </IconButton>
             {notifOpen && (
               <div className="absolute right-0 top-full mt-2 w-72 glass-strong rounded-xl p-4 card-noise z-50">

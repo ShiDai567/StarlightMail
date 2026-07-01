@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, useCallback } from "react"
 import DOMPurify from "dompurify"
 import { motion } from "motion/react"
 import {
@@ -20,18 +20,24 @@ import {
 } from "@phosphor-icons/react"
 import type { Email } from "../data"
 import { labels } from "../data"
+import { mailApi } from "@/lib/mailApi"
 
 interface Props {
   email: Email
   onStar: (id: string) => void
   onBack?: () => void
+  onReply?: (email: Email) => void
+  onReplyAll?: (email: Email) => void
+  onForward?: (email: Email) => void
+  onArchive?: (id: string) => void
+  onDelete?: (id: string) => void
   loading?: boolean
   loadError?: string | null
 }
 
 type BodyMode = "html" | "text"
 
-export function MailViewer({ email, onStar, onBack, loading, loadError }: Props) {
+export function MailViewer({ email, onStar, onBack, onReply, onReplyAll, onForward, onArchive, onDelete, loading, loadError }: Props) {
   // 默认 HTML；若没有 HTML，则自动退化为 text
   const initialMode: BodyMode = email.bodyHtml && hasHtmlContent(email.bodyHtml) ? "html" : "text"
   const [mode, setMode] = useState<BodyMode>(initialMode)
@@ -70,13 +76,13 @@ export function MailViewer({ email, onStar, onBack, loading, loadError }: Props)
               <ArrowLeft size={16} weight="light" />
             </button>
           )}
-          <ToolbarButton Icon={ArrowBendUpLeft} label="回复 · 即将上线" disabled />
-          <ToolbarButton Icon={ArrowBendDownRight} label="全部回复 · 即将上线" disabled />
-          <ToolbarButton Icon={PaperPlaneTilt} label="转发 · 即将上线" disabled />
+          <ToolbarButton Icon={ArrowBendUpLeft} label="回复" onClick={() => onReply?.(email)} />
+          <ToolbarButton Icon={ArrowBendDownRight} label="全部回复" onClick={() => onReplyAll?.(email)} />
+          <ToolbarButton Icon={PaperPlaneTilt} label="转发" onClick={() => onForward?.(email)} />
           <span className="hidden md:block w-px h-4 bg-white/10 mx-2" />
-          <ToolbarButton Icon={Archive} label="归档 · 即将上线" disabled />
-          <ToolbarButton Icon={Trash} label="删除 · 即将上线" disabled />
-          <ToolbarButton Icon={Printer} label="打印 · 即将上线" disabled />
+          <ToolbarButton Icon={Archive} label="归档" onClick={() => onArchive?.(email.id)} />
+          <ToolbarButton Icon={Trash} label="删除" onClick={() => onDelete?.(email.id)} />
+          <ToolbarButton Icon={Printer} label="打印" onClick={() => window.print()} />
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -296,28 +302,46 @@ function ModeButton({
 function HtmlBody({ html }: { html: string }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
 
+  const adjustHeight = useCallback(() => {
+    const iframe = iframeRef.current
+    if (!iframe) return
+    try {
+      const doc = iframe.contentDocument
+      if (doc && doc.body) {
+        iframe.style.height = doc.body.scrollHeight + "px"
+      }
+    } catch {}
+  }, [])
+
   useEffect(() => {
     const iframe = iframeRef.current
     if (!iframe) return
-    const timer = window.setTimeout(() => {
-      try {
-        const doc = iframe.contentDocument
-        if (doc && doc.body) {
-          iframe.style.height = doc.body.scrollHeight + "px"
-        }
-      } catch {}
-    }, 50)
-    return () => window.clearTimeout(timer)
-  }, [html])
+    const timer = window.setTimeout(adjustHeight, 50)
+
+    let resizeObserver: ResizeObserver | null = null
+    try {
+      const doc = iframe.contentDocument
+      if (doc && doc.body) {
+        resizeObserver = new ResizeObserver(() => adjustHeight())
+        resizeObserver.observe(doc.body)
+      }
+    } catch {}
+
+    return () => {
+      window.clearTimeout(timer)
+      resizeObserver?.disconnect()
+    }
+  }, [html, adjustHeight])
 
   return (
     <iframe
       ref={iframeRef}
       srcDoc={html}
-      sandbox="allow-same-origin"
+      sandbox=""
       className="w-full border-0"
       style={{ height: 0, overflow: "hidden" }}
       title="邮件正文"
+      onLoad={adjustHeight}
     />
   )
 }
@@ -372,17 +396,20 @@ function ToolbarButton({
   Icon,
   label,
   disabled,
+  onClick,
 }: {
   Icon: typeof Star
   label: string
   disabled?: boolean
+  onClick?: () => void
 }) {
   return (
     <button
       aria-label={label}
       title={label}
       disabled={disabled}
-      className="w-9 h-9 rounded-full border border-transparent hover:border-white/[0.08] hover:bg-white/[0.02] text-bone/50 hover:text-bone flex items-center justify-center transition-all duration-500 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-bone/50"
+      onClick={onClick}
+      className="w-9 h-9 rounded-full border border-transparent hover:border-white/[0.08] hover:bg-white/[0.02] text-bone/50 hover:text-bone flex items-center justify-center transition-all duration-500 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-bone/50 focus-visible:ring-2 focus-visible:ring-starlight/50 focus-visible:ring-offset-1 focus-visible:ring-offset-void"
     >
       <Icon size={15} weight="light" />
     </button>
@@ -465,20 +492,20 @@ function SalonInviteCard() {
           余 88 席。
         </h3>
         <div className="flex flex-wrap gap-3">
-          <a
-            href="#"
+          <button
+            type="button"
             className="group inline-flex items-center gap-2 h-10 px-5 rounded-full bg-bone text-void text-[12.5px] font-medium tracking-wide overflow-hidden transition-transform duration-500 hover:scale-[1.02] active:scale-[0.98]"
           >
             <span className="relative z-10">申请入会</span>
             <span className="absolute inset-0 bg-starlight translate-y-full group-hover:translate-y-0 transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]" />
-          </a>
-          <a
-            href="#"
+          </button>
+          <button
+            type="button"
             className="group inline-flex items-center gap-2 h-10 px-2 text-[12.5px] text-bone/60 hover:text-bone transition-colors duration-500"
           >
             <span>阅读招募章程</span>
             <span className="w-6 h-px bg-bone/30 group-hover:w-10 group-hover:bg-starlight transition-all duration-500" />
-          </a>
+          </button>
         </div>
       </div>
     </div>

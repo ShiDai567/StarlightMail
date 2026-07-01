@@ -53,7 +53,7 @@ export function Button({
   disabled = false,
 }: ButtonProps) {
   const v = variantClass[variant]
-  const cls = `group relative inline-flex items-center justify-center gap-2.5 rounded-full font-medium tracking-wide overflow-hidden transition-all duration-500 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-40 disabled:hover:scale-100 disabled:pointer-events-none ${sizeClass[size]} ${v.base} ${className}`
+  const cls = `group relative inline-flex items-center justify-center gap-2.5 rounded-full font-medium tracking-wide overflow-hidden transition-all duration-500 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-40 disabled:hover:scale-100 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-starlight/50 focus-visible:ring-offset-1 focus-visible:ring-offset-void outline-none ${sizeClass[size]} ${v.base} ${className}`
 
   const inner = (
     <>
@@ -87,6 +87,7 @@ export function Button({
         aria-label={ariaLabel}
         aria-disabled={disabled}
         tabIndex={disabled ? -1 : undefined}
+        onClick={disabled ? (e) => { e.preventDefault() } : undefined}
       >
         {inner}
       </Link>

@@ -59,8 +59,10 @@ export function MailSidebar({
 
   const labelCounts = labelsList.map((id) => ({
     id,
-    n: 0, // 标签系统暂未对接后端
+    n: 0,
   }))
+
+  const totalEmails = folders.reduce((sum, f) => sum + f.total_count, 0)
 
   // 真实 folders + 几个固定入口
   const realFolderEntries: { id: FolderId; name: string; kind: FolderKind; Icon: typeof File; unread: number; total: number }[] = [
@@ -91,8 +93,10 @@ export function MailSidebar({
     folder,
     activeLabel,
     counts,
+    folders,
     orderedEntries,
     labelCounts,
+    totalEmails,
     onFolder,
     onLabel,
     onCompose,
@@ -104,6 +108,7 @@ export function MailSidebar({
       <div className="md:hidden absolute top-4 left-4 z-50">
         <button
           onClick={() => setMobileOpen(true)}
+          aria-label="打开侧边栏"
           className="w-10 h-10 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 flex items-center justify-center"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -136,6 +141,7 @@ export function MailSidebar({
               <div className="absolute top-4 right-4 z-10">
                 <button
                   onClick={() => setMobileOpen(false)}
+                  aria-label="关闭侧边栏"
                   className="w-8 h-8 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 flex items-center justify-center"
                 >
                   <X size={14} weight="bold" />
@@ -156,8 +162,10 @@ interface PanelProps {
   folder: FolderId
   activeLabel: LabelId | null
   counts: { inbox: number; starred: number; drafts: number; junk: number; trash: number; archive: number; sent: number }
+  folders: MailFolder[]
   orderedEntries: { id: FolderId; name: string; kind: FolderKind; Icon: typeof File; unread: number; total: number }[]
   labelCounts: { id: LabelId; n: number }[]
+  totalEmails: number
   onFolder: (id: FolderId) => void
   onLabel: (id: LabelId | null) => void
   onCompose: () => void
@@ -168,8 +176,10 @@ function SidebarPanel({
   folder,
   activeLabel,
   counts,
+  folders,
   orderedEntries,
   labelCounts,
+  totalEmails,
   onFolder,
   onLabel,
   onCompose,
@@ -228,6 +238,7 @@ function SidebarPanel({
                 <li key={String(f.id)}>
                   <button
                     onClick={() => onFolder(f.id)}
+                    aria-current={isActive ? "page" : undefined}
                     className={`group relative w-full flex items-center gap-3 h-10 md:h-9 px-3 rounded-lg text-[13px] transition-all duration-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-starlight/50 focus-visible:ring-offset-1 focus-visible:ring-offset-void ${
                       isActive
                         ? "bg-white/[0.05] text-bone border border-white/[0.08]"
@@ -275,15 +286,16 @@ function SidebarPanel({
           <div className="px-3 mb-3 text-mono-cosmic text-bone/30 flex items-center justify-between">
             <span>标签</span>
             <button
-              className="text-bone/40 hover:text-starlight transition-colors duration-500"
+              className="text-bone/40 hover:text-starlight transition-colors duration-500 cursor-not-allowed"
               title="标签功能即将上线"
-              onClick={() => {}}
+              disabled
+              aria-label="新建标签（即将上线）"
             >
               +
             </button>
           </div>
           <ul className="space-y-0.5">
-            {labelCounts.map(({ id }) => {
+            {labelCounts.map(({ id, n }) => {
               const isActive = activeLabel === id
               const meta = labels[id]
               return (
@@ -304,13 +316,15 @@ function SidebarPanel({
                     <span className="flex-1 text-left tracking-wide font-light">
                       {meta.name}
                     </span>
-                    <span
-                      className={`text-mono-cosmic text-[10px] ${
-                        isActive ? "text-bone/55" : "text-bone/30"
-                      }`}
-                    >
-                      00
-                    </span>
+                    {n > 0 && (
+                      <span
+                        className={`text-mono-cosmic text-[10px] ${
+                          isActive ? "text-bone/55" : "text-bone/30"
+                        }`}
+                      >
+                        {String(n).padStart(2, "0")}
+                      </span>
+                    )}
                   </button>
                 </li>
               )
@@ -322,20 +336,9 @@ function SidebarPanel({
       <div className="p-5 border-t border-white/[0.04]">
         <div className="flex items-center justify-between text-mono-cosmic text-bone/35 mb-2">
           <span>存储</span>
-          <span>3.4 / 12 GB</span>
+          <span>{totalEmails} 封邮件</span>
         </div>
-        <div className="h-0.5 rounded-full bg-white/[0.05] overflow-hidden">
-          <motion.div
-            initial={{ width: 0 }}
-            animate={{ width: "28%" }}
-            transition={{ duration: 1.4, ease: [0.16, 1, 0.3, 1], delay: 0.3 }}
-            className="h-full"
-            style={{
-              background:
-                "linear-gradient(90deg, rgba(212, 182, 140, 0.6) 0%, rgba(212, 182, 140, 0.2) 100%)",
-            }}
-          />
-        </div>
+        <div className="h-0.5 rounded-full bg-white/[0.05] overflow-hidden" />
       </div>
     </aside>
   )

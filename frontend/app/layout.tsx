@@ -48,9 +48,9 @@ export default function RootLayout({
         <a href="#main-content" className="skip-to-content">
           跳到主要内容
         </a>
-        <div id="main-content">
+        <main id="main-content" tabIndex={-1}>
           <ErrorBoundary>{children}</ErrorBoundary>
-        </div>
+        </main>
       </body>
     </html>
   )

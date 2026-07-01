@@ -48,23 +48,29 @@ export function ComposeView({
   onCloseRef.current = onClose
 
   // 关闭时保存草稿（静默，不阻塞关闭）
+  const [savingDraft, setSavingDraft] = useState(false)
+
   const saveDraftAndClose = useRef<() => void>(() => {})
-  saveDraftAndClose.current = () => {
-    // 已发送或内容为空则不保存
+  saveDraftAndClose.current = async () => {
     if (sent) {
       onCloseRef.current()
       return
     }
     const hasContent = to.trim() || subject.trim() || body.trim()
     if (hasContent) {
-      mailApi.saveDraft({
-        to: to.trim(),
-        subject: subject.trim(),
-        body: body.trim(),
-      }).catch(() => {
+      setSavingDraft(true)
+      try {
+        await mailApi.saveDraft({
+          to: to.trim(),
+          subject: subject.trim(),
+          body: body.trim(),
+        })
+      } catch {
         setDraftError("草稿保存失败，内容可能未保存")
         window.setTimeout(() => setDraftError(null), 5000)
-      })
+      } finally {
+        setSavingDraft(false)
+      }
     }
     onCloseRef.current()
   }
@@ -81,10 +87,18 @@ export function ComposeView({
     return () => window.removeEventListener("keydown", onKey)
   }, [sending])
 
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
   const doSend = async () => {
     if (sending || sent) return
     if (!to.trim()) {
       setError("请填写收件人")
+      return
+    }
+    const recipients = to.split(",").map((s) => s.trim()).filter(Boolean)
+    const invalidRecipients = recipients.filter((r) => !EMAIL_RE.test(r))
+    if (invalidRecipients.length > 0) {
+      setError(`收件人格式不正确: ${invalidRecipients.join(", ")}`)
       return
     }
     if (!subject.trim() || !body.trim()) {
@@ -94,13 +108,17 @@ export function ComposeView({
     setSending(true)
     setError(null)
     try {
-      await mailApi.send({
+      const payload: Parameters<typeof mailApi.send>[0] = {
         to: to.trim(),
         subject: subject.trim(),
         body,
         cc: cc.trim() ? cc.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
         bcc: bcc.trim() ? bcc.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
-      })
+      }
+      if (attachments.length > 0) {
+        payload.attachments = attachments
+      }
+      await mailApi.send(payload)
       // 发送成功后删除原草稿
       if (draftId) {
         mailApi.move(Number(draftId), "trash").catch(() => {})

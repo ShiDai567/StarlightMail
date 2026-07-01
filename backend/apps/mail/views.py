@@ -223,17 +223,34 @@ class AttachmentDownloadView(View):
         except Attachment.DoesNotExist:
             return _err("not_found", "附件不存在", 404)
 
-        # 现阶段 storage_path 是占位（未真正写文件流），返回元数据。
-        # 真正接入对象存储后，这里改为 stream attachment_file.open()。
-        return JsonResponse({
-            "id": att.id,
-            "filename": att.filename,
-            "content_type": att.content_type,
-            "file_size": att.file_size,
-            "storage_path": att.storage_path,
-            "content_id": att.content_id,
-            "note": "TODO: stream from object storage",
-        })
+        if att.storage_path:
+            from pathlib import Path
+            from django.conf import settings
+            file_path = Path(settings.MEDIA_ROOT) / att.storage_path
+            if file_path.exists():
+                return FileResponse(
+                    open(file_path, "rb"),
+                    as_attachment=True,
+                    filename=att.filename,
+                    content_type=att.content_type or "application/octet-stream",
+                )
+
+        attachment_data = IMAPMailService.fetch_attachment(
+            user=auth.user,
+            password=auth.imap_password,
+            email_id=email_id,
+            attachment_id=attachment_id,
+        )
+        if attachment_data is not None:
+            from django.http import HttpResponse
+            response = HttpResponse(
+                attachment_data,
+                content_type=att.content_type or "application/octet-stream",
+            )
+            response["Content-Disposition"] = f'attachment; filename="{att.filename}"'
+            return response
+
+        return _err("not_found", "附件数据不可用", 404)
 
 
 def _attachment_to_dict(a: Attachment) -> dict:
@@ -325,7 +342,12 @@ class SaveDraftView(View):
         if not ok:
             return _err("draft_save_failed", "草稿保存失败", 500)
 
-        return JsonResponse({"ok": True})
+        draft_uid = IMAPMailService.get_last_draft_uid(
+            email=auth.email,
+            password=auth.imap_password,
+        ) if hasattr(IMAPMailService, "get_last_draft_uid") else None
+
+        return JsonResponse({"ok": True, "draft_id": draft_uid, "msg_uid": draft_uid})
 
 
 # ---------------------------------------------------------------------------
@@ -377,6 +399,19 @@ class EmailReadView(View):
         email_obj.is_read = is_read
         email_obj.save(update_fields=["is_read"])
 
+        # 同步 IMAP \Seen 标记
+        try:
+            IMAPMailService.set_flag_imap(
+                user=auth.user,
+                password=auth.imap_password,
+                msg_uid=email_obj.msg_uid,
+                folder_path=email_obj.folder.path,
+                flag="\\Seen",
+                value=is_read,
+            )
+        except Exception as e:
+            logger.warning("IMAP read sync failed for %s: %s", email_id, e)
+
         # 刷新文件夹 unread_count
         folder = email_obj.folder
         folder.unread_count = Email.objects.filter(
@@ -406,6 +441,20 @@ class EmailFlagView(View):
             return _err("not_found", "邮件不存在", 404)
         email_obj.is_flagged = flagged
         email_obj.save(update_fields=["is_flagged"])
+
+        # 同步 IMAP \Flagged 标记
+        try:
+            IMAPMailService.set_flag_imap(
+                user=auth.user,
+                password=auth.imap_password,
+                msg_uid=email_obj.msg_uid,
+                folder_path=email_obj.folder.path,
+                flag="\\Flagged",
+                value=flagged,
+            )
+        except Exception as e:
+            logger.warning("IMAP flag sync failed for %s: %s", email_id, e)
+
         return JsonResponse({"ok": True, "is_flagged": email_obj.is_flagged})
 
 

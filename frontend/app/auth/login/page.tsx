@@ -44,12 +44,9 @@ export default function LoginPage() {
         </Link>
         <div className="flex items-center gap-5">
           <span>登录即同意</span>
-          <a href="#" className="hover:text-bone transition-colors duration-500">
-            章程
-          </a>
-          <a href="#" className="hover:text-bone transition-colors duration-500">
-            隐私
-          </a>
+          {/* TODO: 章程和隐私政策页面待实现 */}
+          <span className="text-bone/15 cursor-default select-none">章程</span>
+          <span className="text-bone/15 cursor-default select-none">隐私</span>
         </div>
       </footer>
     </div>

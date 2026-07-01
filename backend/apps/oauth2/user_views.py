@@ -12,6 +12,7 @@ OAuth2 用户应用管理视图
 
 import json
 import secrets
+from django.contrib.auth.hashers import make_password
 from django.http import JsonResponse
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
@@ -129,7 +130,7 @@ class UserAppsView(View):
         # 创建应用
         app = OAuth2Application.objects.create(
             client_id=generate_client_id(),
-            client_secret=client_secret,  # TODO: 应该存储 bcrypt 哈希
+            client_secret=make_password(client_secret),
             name=name,
             description=description,
             owner=user,
@@ -297,7 +298,7 @@ class UserAppRefreshSecretView(View):
 
         # 生成新的 client_secret
         new_secret = secrets.token_hex(32)
-        app.client_secret = new_secret  # TODO: 应该存储 bcrypt 哈希
+        app.client_secret = make_password(new_secret)
         app.save(update_fields=["client_secret", "updated_at"])
 
         return JsonResponse({

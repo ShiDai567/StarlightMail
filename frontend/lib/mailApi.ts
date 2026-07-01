@@ -231,8 +231,18 @@ export const mailApi = {
     body: string
     cc?: string[]
     bcc?: string[]
+    attachments?: File[]
   }) {
-    return request<SendResult>("/mail/send", { method: "POST", body: payload })
+    const { attachments, ...jsonPayload } = payload
+    if (attachments && attachments.length > 0) {
+      const formData = new FormData()
+      formData.append("payload", JSON.stringify(jsonPayload))
+      for (const file of attachments) {
+        formData.append("attachments", file)
+      }
+      return requestUpload<SendResult>("/mail/send", formData)
+    }
+    return request<SendResult>("/mail/send", { method: "POST", body: jsonPayload })
   },
 
   sync() {
@@ -261,7 +271,7 @@ export const mailApi = {
   },
 
   saveDraft(payload: { to: string; subject: string; body: string }) {
-    return request<{ ok: boolean }>("/mail/drafts", {
+    return request<{ ok: boolean; draft_id?: number; msg_uid?: string }>("/mail/drafts", {
       method: "POST",
       body: payload,
     })

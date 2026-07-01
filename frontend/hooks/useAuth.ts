@@ -94,7 +94,7 @@ export function useAuth() {
    *  - status === "pending" → 跳 /auth/set-password（前端会从 sessionStorage 取 activation_token）
    *  - status === "active"  → 跳 /mail
    */
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, remember = true) => {
     const res = await authApi.login({ email, password })
     if (res.status === "pending") {
       window.sessionStorage.setItem("slm_activation_token", res.activation_token)
@@ -102,7 +102,12 @@ export function useAuth() {
       return res
     }
     const exp = Date.now() + res.expires_in * 1000
-    setToken(res.access_token)
+    if (remember) {
+      setToken(res.access_token)
+    } else {
+      setToken(res.access_token)
+      window.sessionStorage.setItem("slm_token", res.access_token)
+    }
     window.localStorage.setItem(EMAIL_KEY, res.email)
     window.localStorage.setItem(EXP_KEY, String(exp))
     window.localStorage.setItem(STATUS_KEY, "active")

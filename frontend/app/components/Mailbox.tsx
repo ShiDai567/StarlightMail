@@ -153,7 +153,6 @@ export function Mailbox() {
   }, [mailbox.emails])
 
   const onSelect = async (id: string) => {
-    // 草稿箱：获取详情后打开 ComposeView 编辑
     if (mailbox.folder === "drafts") {
       try {
         const detail = await mailApi.getMessage(Number(id))
@@ -165,7 +164,9 @@ export function Mailbox() {
         })
         setPane("compose")
         setMobileView("viewer")
-      } catch {}
+      } catch {
+        // 无法打开草稿，静默失败
+      }
       return
     }
     setSelectedId(id)
@@ -200,7 +201,7 @@ export function Mailbox() {
   }
 
   return (
-    <div className="relative z-10 h-screen flex flex-col text-bone overflow-hidden">
+    <div className="relative z-10 h-dvh flex flex-col text-bone overflow-hidden">
       <MailTopbar
         query={query}
         onQuery={setQuery}
@@ -211,6 +212,7 @@ export function Mailbox() {
         onSettings={() => setPane("settings")}
         avatarUrl={avatarUrl}
         nickname={nickname}
+        hasNotifications={false}
       />
 
       {mailbox.error && (
@@ -326,6 +328,27 @@ export function Mailbox() {
                   email={selected}
                   onStar={mailbox.toggleStar}
                   onBack={() => setMobileView("list")}
+                  onReply={(em) => {
+                    setDraftEdit({ draftId: "", to: em.from.email, subject: `Re: ${em.subject}`, body: "" })
+                    setPane("compose")
+                    setMobileView("viewer")
+                  }}
+                  onReplyAll={(em) => {
+                    setDraftEdit({ draftId: "", to: em.from.email, subject: `Re: ${em.subject}`, body: "" })
+                    setPane("compose")
+                    setMobileView("viewer")
+                  }}
+                  onForward={(em) => {
+                    setDraftEdit({ draftId: "", to: "", subject: `Fwd: ${em.subject}`, body: em.bodyText || "" })
+                    setPane("compose")
+                    setMobileView("viewer")
+                  }}
+                  onArchive={async (id) => {
+                    try { await mailApi.move(Number(id), "archive"); mailbox.refresh(); } catch {}
+                  }}
+                  onDelete={async (id) => {
+                    try { await mailApi.move(Number(id), "trash"); mailbox.refresh(); } catch {}
+                  }}
                   loading={detailLoading}
                   loadError={detailError}
                 />
@@ -338,7 +361,7 @@ export function Mailbox() {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <div className="md:hidden flex-shrink-0 h-16 bg-void/60 backdrop-blur-xl border-t border-white/[0.06] flex items-center justify-around px-2">
+      <nav className="md:hidden flex-shrink-0 h-16 bg-void/60 backdrop-blur-xl border-t border-white/[0.06] flex items-center justify-around px-2" aria-label="底部导航">
         <MobileNavButton
           active={mobileView === "list"}
           onClick={() => setMobileView("list")}
@@ -381,7 +404,7 @@ export function Mailbox() {
           }
           label="菜单"
         />
-      </div>
+      </nav>
     </div>
   )
 }
@@ -403,6 +426,8 @@ function MobileNavButton({
     <button
       onClick={onClick}
       disabled={disabled}
+      aria-label={label}
+      aria-current={active ? "page" : undefined}
       className={`flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] w-16 h-full transition-colors duration-300 ${
         active ? "text-starlight" : "text-bone/50"
       } ${disabled ? "opacity-30 cursor-not-allowed" : ""}`}
