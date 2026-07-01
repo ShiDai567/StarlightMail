@@ -2,8 +2,10 @@
 
 <!--
   本文件由 StarlightMail 团队维护。
-  覆盖模块：accounts / mail / oauth2 / 应用管理
+  覆盖模块：accounts / mail / admin / oauth2 / 应用管理
   更新周期：每次 API 变更后必须同步更新
+  
+  ⚠️ 重要规则：每次后端功能修改/添加/删除，都必须同步更新对应的测试用例！
 -->
 
 ---
@@ -12,10 +14,22 @@
 
 1. [accounts 模块](#1-accounts-模块)
 2. [mail 模块](#2-mail-模块)
-3. [OAuth2 核心协议端点](#3-oauth2-核心协议端点)
-4. [OAuth2 用户应用管理端点](#4-oauth2-用户应用管理端点)
-5. [通用安全测试矩阵](#5-通用安全测试矩阵)
-6. [性能与并发测试建议](#6-性能与并发测试建议)
+3. [admin 模块（后台管理）](#3-admin-模块后台管理)
+4. [OAuth2 核心协议端点](#4-oauth2-核心协议端点)
+5. [OAuth2 用户应用管理端点](#5-oauth2-用户应用管理端点)
+6. [通用安全测试矩阵](#6-通用安全测试矩阵)
+7. [性能与并发测试建议](#7-性能与并发测试建议)
+8. [测试文件清单与维护规则](#8-测试文件清单与维护规则)
+
+---
+
+## 维护规则
+
+> **每次后端功能修改/添加/删除，都必须：**
+> 1. 更新对应模块的测试文件（增/删/改测试用例）
+> 2. 更新本文档对应章节的测试用例表格
+> 3. 运行 `pytest apps/ -v --tb=short` 确保全部通过
+> 4. 在 commit message 中注明 `[test]` 标签
 
 ---
 
@@ -203,9 +217,129 @@
 
 ---
 
-## 3. OAuth2 核心协议端点
+## 3. admin 模块（后台管理）
 
-### 3.1 GET/POST /oauth/authorize —— 授权端点
+> 所有 admin 接口均需要 `Authorization: Bearer <admin_session_id>` 请求头。管理员认证体系与邮箱用户完全独立。
+
+### 3.1 POST /api/v1/admin/login —— 管理员登录
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-LOG-001-01 | 正确用户名密码 | 返回 `200`，含 `access_token`、`username`、`nickname` | `test_views.py::TestAdminLoginView` |
+| ADM-LOG-001-02 | 密码错误 | 返回 `401`，`error: authentication_failed` | `test_views.py::TestAdminLoginView` |
+| ADM-LOG-001-03 | 用户名不存在 | 返回 `401` | `test_views.py::TestAdminLoginView` |
+| ADM-LOG-001-04 | 已禁用的管理员 | 返回 `403`，`error: account_disabled` | `test_views.py::TestAdminLoginView` |
+| ADM-LOG-001-05 | 缺少必填字段 | 返回 `400`，`error: missing_fields` | `test_views.py::TestAdminLoginView` |
+| ADM-LOG-001-06 | 请求体非 JSON | 返回 `400`，`error: invalid_json` | `test_views.py::TestAdminLoginView` |
+
+### 3.2 POST /api/v1/admin/logout —— 管理员登出
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-LO-001-01 | 有效 session 登出 | 返回 `200` | `test_views.py::TestAdminLogoutView` |
+| ADM-LO-001-02 | 缺少 Token | 返回 `401` | `test_views.py::TestAdminLogoutView` |
+
+### 3.3 GET /api/v1/admin/me —— 当前管理员信息
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-ME-001-01 | 有效 session | 返回 `200`，含 `username`、`account_type=admin` | `test_views.py::TestAdminMeView` |
+| ADM-ME-001-02 | 未认证 | 返回 `401` | `test_views.py::TestAdminMeView` |
+
+### 3.4 GET /api/v1/admin/dashboard —— 系统概览统计
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-DB-001-01 | 有效 session | 返回 `200`，含 `total_users`、`active_users` 等 | `test_views.py::TestAdminDashboardView` |
+| ADM-DB-001-02 | 未认证 | 返回 `401` | `test_views.py::TestAdminDashboardView` |
+
+### 3.5 GET /api/v1/admin/users —— 用户列表
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-UL-001-01 | 正常请求 | 返回 `200`，含 `data` + `pagination` | `test_views.py::TestAdminUserListView` |
+| ADM-UL-001-02 | 按邮箱搜索 | 正确过滤结果 | `test_views.py::TestAdminUserListView` |
+| ADM-UL-001-03 | 按状态筛选 | 正确筛选 | `test_views.py::TestAdminUserListView` |
+| ADM-UL-001-04 | 分页参数 | 正确分页 | `test_views.py::TestAdminUserListView` |
+| ADM-UL-001-05 | 未认证 | 返回 `401` | `test_views.py::TestAdminUserListView` |
+
+### 3.6 GET /api/v1/admin/users/<id> —— 用户详情
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-UD-001-01 | 存在的用户 | 返回 `200`，完整用户信息 | `test_views.py::TestAdminUserDetailView` |
+| ADM-UD-001-02 | 不存在的用户 | 返回 `404` | `test_views.py::TestAdminUserDetailView` |
+| ADM-UD-001-03 | 未认证 | 返回 `401` | `test_views.py::TestAdminUserDetailView` |
+
+### 3.7 PUT /api/v1/admin/users/<id>/update —— 更新用户信息
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-UU-001-01 | 更新 status | 返回 `200`，status 已改变 | `test_views.py::TestAdminUserUpdateView` |
+| ADM-UU-001-02 | 更新 is_staff | 返回 `200` | `test_views.py::TestAdminUserUpdateView` |
+| ADM-UU-001-03 | 更新 is_active | 返回 `200` | `test_views.py::TestAdminUserUpdateView` |
+| ADM-UU-001-04 | 更新 nickname | 返回 `200` | `test_views.py::TestAdminUserUpdateView` |
+| ADM-UU-001-05 | 无效 status | 返回 `400` | `test_views.py::TestAdminUserUpdateView` |
+| ADM-UU-001-06 | is_staff 非布尔值 | 返回 `400` | `test_views.py::TestAdminUserUpdateView` |
+| ADM-UU-001-07 | is_active 非布尔值 | 返回 `400` | `test_views.py::TestAdminUserUpdateView` |
+| ADM-UU-001-08 | nickname 超长 | 返回 `400` | `test_views.py::TestAdminUserUpdateView` |
+| ADM-UU-001-09 | 用户不存在 | 返回 `404` | `test_views.py::TestAdminUserUpdateView` |
+| ADM-UU-001-10 | 请求体非 JSON | 返回 `400` | `test_views.py::TestAdminUserUpdateView` |
+| ADM-UU-001-11 | 未认证 | 返回 `401` | `test_views.py::TestAdminUserUpdateView` |
+
+### 3.8 GET /api/v1/admin/oauth-apps —— OAuth2 应用列表
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-OA-001-01 | 有应用数据 | 返回 `200`，含应用列表 | `test_views.py::TestAdminOAuthAppListView` |
+| ADM-OA-001-02 | 无应用数据 | 返回 `200`，空数组 | `test_views.py::TestAdminOAuthAppListView` |
+| ADM-OA-001-03 | 未认证 | 返回 `401` | `test_views.py::TestAdminOAuthAppListView` |
+
+### 3.9 GET /api/v1/admin/stats —— 系统指标
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-ST-001-01 | 有效请求 | 返回 `200`，含完整统计字段 | `test_views.py::TestAdminStatsView` |
+| ADM-ST-001-02 | 未认证 | 返回 `401` | `test_views.py::TestAdminStatsView` |
+
+### 3.10 管理员认证辅助测试
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-AU-001-01 | 有效 Bearer Token | 解析成功 | `test_auth.py::TestResolveAdminSession` |
+| ADM-AU-001-02 | 缺少头 | 返回 `None` | `test_auth.py::TestResolveAdminSession` |
+| ADM-AU-001-03 | 错误前缀 | 返回 `None` | `test_auth.py::TestResolveAdminSession` |
+| ADM-AU-001-04 | 无效 token | 返回 `None` | `test_auth.py::TestResolveAdminSession` |
+| ADM-AU-001-05 | 已过期 session | 返回 `None` | `test_auth.py::TestResolveAdminSession` |
+| ADM-AU-001-06 | 已禁用管理员 | 返回 `None` | `test_auth.py::TestResolveAdminSession` |
+
+### 3.11 管理员同步测试（signals）
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-SY-001-01 | YAML 新增管理员 | 创建成功 | `test_signals.py::TestSyncAdminUsers` |
+| ADM-SY-001-02 | 已存在管理员 | 跳过 | `test_signals.py::TestSyncAdminUsers` |
+| ADM-SY-001-03 | 孤儿管理员检测 | 告警 | `test_signals.py::TestSyncAdminUsers` |
+| ADM-SY-001-04 | 密码变更同步 | 密码已更新 | `test_signals.py::TestSyncAdminUsers` |
+| ADM-SY-001-05 | force_password=False | 不更新密码 | `test_signals.py::TestSyncAdminUsers` |
+| ADM-SY-001-06 | 空配置 | 返回零值 | `test_signals.py::TestSyncAdminUsers` |
+| ADM-SY-001-07 | 无效配置项 | 跳过 | `test_signals.py::TestSyncAdminUsers` |
+
+### 3.12 AdminUser / AdminSession 模型测试
+
+| 编号 | 场景 | 期望结果 | 测试文件 |
+|:---:|------|---------|---------|
+| ADM-MO-001-01 | str 表示 | 输出用户名 | `test_models.py::TestAdminUserModel` |
+| ADM-MO-001-02 | 密码设置与校验 | 正确/错误密码区分 | `test_models.py::TestAdminUserModel` |
+| ADM-MO-001-03 | is_authenticated | 返回 `True` | `test_models.py::TestAdminUserModel` |
+| ADM-MO-001-04 | Session 过期检测 | 正确判断 | `test_models.py::TestAdminSessionModel` |
+| ADM-MO-001-05 | Session touch 续期 | 过期时间延长 | `test_models.py::TestAdminSessionModel` |
+
+---
+
+## 4. OAuth2 核心协议端点
+
+### 4.1 GET/POST /oauth/authorize —— 授权端点
 
 #### 3.1.1 GET 请求测试
 
@@ -242,7 +376,7 @@
 
 ---
 
-### 3.2 POST /oauth/token —— Token 交换
+### 4.2 POST /oauth/token —— Token 交换
 
 #### 3.2.1 authorization_code 模式测试
 
@@ -279,7 +413,7 @@
 
 ---
 
-### 3.3 GET /oauth/userinfo —— 用户信息
+### 4.3 GET /oauth/userinfo —— 用户信息
 
 #### 3.3.1 正常与认证测试
 
@@ -303,11 +437,11 @@
 
 ---
 
-## 4. OAuth2 用户应用管理端点
+## 5. OAuth2 用户应用管理端点
 
 > 所有端点均支持 `Cookie Session` 或 `Bearer Token`（`UserSession` 或 `OAuth2AccessToken`）认证。
 
-### 4.1 GET/POST /api/v1/oauth/apps —— 列出/创建用户应用
+### 5.1 GET/POST /api/v1/oauth/apps —— 列出/创建用户应用
 
 #### 4.1.1 GET 请求
 
@@ -332,7 +466,7 @@
 | APP-C-001-08 | 请求体非 JSON | 纯文本 | 返回 `400`，`error: invalid_request` |
 | APP-C-001-09 | 并发创建 10 个应用 | 无并发冲突，均成功 |
 
-### 4.2 GET/PUT/DELETE /api/v1/oauth/apps/<app_id> —— 单个应用管理
+### 5.2 GET/PUT/DELETE /api/v1/oauth/apps/<app_id> —— 单个应用管理
 
 #### 4.2.1 GET 请求
 
@@ -363,7 +497,7 @@
 | APP-DL-001-03 | 删除不属于自己的应用 | 返回 `404` |
 | APP-DL-001-04 | 删除后 GET 该应用 | 返回 `404` |
 
-### 4.3 POST /api/v1/oauth/apps/<app_id>/refresh —— 刷新应用密钥
+### 5.3 POST /api/v1/oauth/apps/<app_id>/refresh —— 刷新应用密钥
 
 | 编号 | 场景 | 期望结果 |
 |:---:|------|---------|
@@ -373,7 +507,7 @@
 | APP-R-001-04 | 刷新后使用旧 secret 请求 Token | `TokenView` 返回 `401 invalid_client` |
 | APP-R-001-05 | 连续刷新两次 | 第一次的 secret 已失效 |
 
-### 4.4 GET /api/v1/oauth/authorized —— 已授权应用列表
+### 5.4 GET /api/v1/oauth/authorized —— 已授权应用列表
 
 | 编号 | 场景 | 期望结果 |
 |:---:|------|---------|
@@ -382,7 +516,7 @@
 | AUTH-L-001-03 | 用户无授权 | 返回 `200`，`data` 为空数组 |
 | AUTH-L-001-04 | 未认证 | 返回 `401` |
 
-### 4.5 POST /api/v1/oauth/authorized/<auth_id>/revoke —— 撤销授权
+### 5.5 POST /api/v1/oauth/authorized/<auth_id>/revoke —— 撤销授权
 
 | 编号 | 场景 | 期望结果 |
 |:---:|------|---------|
@@ -394,9 +528,9 @@
 
 ---
 
-## 5. 通用安全测试矩阵
+## 6. 通用安全测试矩阵
 
-### 5.1 SQL 注入
+### 6.1 SQL 注入
 
 | 编号 | 接口 | 注入点 | Payload 示例 | 期望结果 |
 |:---:|------|--------|-------------|---------|
@@ -405,7 +539,7 @@
 | SQL-003 | OAuth 应用管理 | `app_id` | `apps/' OR 1=1 --` | `OAuth2Application.objects.get(id=…)` 参数化查询，返回 `404` |
 | SQL-004 | 登录 | `email` / `password` | `email="admin' OR '1'='1"` | IMAP 验证不受 SQL 注入影响，`get_or_create` 使用参数化查询 |
 
-### 5.2 XSS（跨站脚本攻击）
+### 6.2 XSS（跨站脚本攻击）
 
 | 编号 | 接口 | 注入点 | Payload 示例 | 期望结果 |
 |:---:|------|--------|-------------|---------|
@@ -414,7 +548,7 @@
 | XSS-003 | 应用创建 | `name` / `description` | `<img src=x onerror=alert(1)>` | 存储到数据库，前端展示时需转义 |
 | XSS-004 | OAuth 授权 | `state` | `?<script>alert(1)</script>` | 返回 JSON 时不执行脚本 |
 
-### 5.3 CSRF（跨站请求伪造）
+### 6.3 CSRF（跨站请求伪造）
 
 | 编号 | 接口 | 场景 | 期望结果 |
 |:---:|------|------|---------|
@@ -425,7 +559,7 @@
 
 > **注意**：虽然视图使用了 `csrf_exempt`，但 OAuth2 邮件发送等敏感操作依赖 Bearer Token，天然具备一定的 CSRF 防御能力。仍需注意 Cookie 认证场景下的 CSRF 风险。
 
-### 5.4 认证 / 授权绕过
+### 6.4 认证 / 授权绕过
 
 | 编号 | 场景 | 期望结果 |
 |:---:|------|---------|
@@ -437,7 +571,7 @@
 | AUTH-B-006 | 使用 OAuth2 AccessToken 访问 `user_views` | `get_authenticated_user` 支持两种 token，应能正确识别用户 |
 | AUTH-B-007 | Token 注销后并发请求 | 第一个请求通过，第二个请求应返回 `401` |
 
-### 5.5 敏感信息泄露
+### 6.5 敏感信息泄露
 
 | 编号 | 场景 | 期望结果 |
 |:---:|------|---------|
@@ -448,9 +582,9 @@
 
 ---
 
-## 6. 性能与并发测试建议
+## 7. 性能与并发测试建议
 
-### 6.1 并发负载测试
+### 7.1 并发负载测试
 
 | 编号 | 场景 | 工具建议 | 期望指标 |
 |:---:|------|---------|---------|
@@ -459,7 +593,7 @@
 | PERF-003 | 高频 Token 刷新（1000 QPS） | wrk / hey | 数据库写入性能，无重复 token 冲突 |
 | PERF-004 | 超大分页请求 | `page_size=99999` | 超时或内存溢出风险，需限制 `page_size` 最大值 |
 
-### 6.2 边界值测试
+### 7.2 边界值测试
 
 | 编号 | 场景 | 期望结果 |
 |:---:|------|---------|
@@ -471,7 +605,7 @@
 | BOUND-006 | 邮件 `subject` 长度 1024+ 字符 | SMTP 服务器可能截断或拒绝 |
 | BOUND-007 | 并发同步同一邮箱 | 连接池线程锁正常工作 |
 
-### 6.3 网络异常测试
+### 7.3 网络异常测试
 
 | 编号 | 场景 | 期望结果 |
 |:---:|------|---------|
@@ -514,6 +648,55 @@ python manage.py test apps.accounts.tests apps.mail.tests apps.oauth2.tests
 
 ---
 
-**文档版本**: v1.0
-**最后更新**: 2026-06-06
+## 8. 测试文件清单与维护规则
+
+### 8.1 测试文件索引
+
+| 模块 | 测试文件 | 覆盖内容 | 测试数量 |
+|------|---------|---------|---------|
+| accounts | `test_crypto.py` | Fernet 加密/解密/密钥旋转 | 11 |
+| accounts | `test_models.py` | User/UserSession/ActivationToken 模型方法 | 28 |
+| accounts | `test_services.py` | 登录/激活/会话解析/登出业务逻辑 | 23 |
+| accounts | `test_views.py` | Login/Activate/Logout/Me/Profile/Password HTTP 视图 | 27 |
+| admin | `test_models.py` | AdminUser/AdminSession 模型方法 | 8 |
+| admin | `test_auth.py` | _resolve_admin_session/require_staff 鉴权 | 8 |
+| admin | `test_views.py` | Admin Login/Logout/Me/Dashboard/Users/Stats 视图 | 28 |
+| admin | `test_signals.py` | sync_admin_users YAML 同步 | 7 |
+| mail | `test_services.py` | _ensure_default_folders/_extract_uid_state | 7 |
+| mail | `test_views.py` | Folders/Emails/Send/Sync/Read/Flag/Move/Drafts 视图 | 28 |
+| oauth2 | `test_models.py` | 辅助函数/Application/AuthorizationCode/AccessToken/RefreshToken/UserAuthorization | 21 |
+| oauth2 | `test_views_core.py` | Authorize/Token/UserInfo/安全测试 | 28 |
+| oauth2 | `test_views_user.py` | App CRUD/Refresh/Authorized/Revoke | 24 |
+
+**总计**: 299 passed, 1 skipped
+
+### 8.2 修改功能时必须执行的步骤
+
+1. **添加新功能**：同时添加对应的测试文件和测试用例，并更新本文档
+2. **修改现有功能**：更新受影响的测试用例，确保测试仍然通过
+3. **删除功能**：删除对应的测试用例，更新本文档
+
+### 8.3 运行测试
+
+```bash
+# 运行全部测试
+pytest apps/ -v --tb=short
+
+# 运行单个模块
+pytest apps/accounts/tests/ -v
+pytest apps/admin/tests/ -v
+pytest apps/mail/tests/ -v
+pytest apps/oauth2/tests/ -v
+
+# 运行单个测试文件
+pytest apps/accounts/tests/test_views.py -v
+
+# 运行单个测试类
+pytest apps/admin/tests/test_views.py::TestAdminLoginView -v
+```
+
+---
+
+**文档版本**: v2.0
+**最后更新**: 2026-07-01
 **维护团队**: StarlightMail QA Team
