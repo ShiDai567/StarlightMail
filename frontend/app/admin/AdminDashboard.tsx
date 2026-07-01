@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useCallback } from "react"
+import { useEffect, useState, useCallback, type FormEvent } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { motion, AnimatePresence, useReducedMotion } from "motion/react"
@@ -23,11 +23,17 @@ import {
   ArrowUpRight,
   Clock,
   ChartLine,
+  Plus,
+  X,
+  Trash,
+  Copy,
+  Check,
+  Asterisk,
 } from "@phosphor-icons/react"
 import { useAdminAuth } from "@/hooks/useAdminAuth"
 import { adminApi, type AdminUser, type AdminOAuthApp, type DashboardStats, type SystemMetrics, type PaginatedUsers } from "@/lib/adminApi"
 import { ApiError } from "@/lib/api"
-import { oauthApi, SCOPE_LABELS } from "@/lib/oauthApi"
+import { SCOPE_LABELS } from "@/lib/oauthApi"
 
 type Tab = "overview" | "users" | "oauth" | "metrics"
 
@@ -205,6 +211,7 @@ export function AdminDashboard() {
             <OAuthTab
               apps={oauthApps}
               onRefresh={loadDashboard}
+              onAppsChange={setOauthApps}
             />
           )}
           {tab === "metrics" && (
@@ -568,14 +575,52 @@ function UsersTab({
 function OAuthTab({
   apps,
   onRefresh,
+  onAppsChange,
 }: {
   apps: AdminOAuthApp[]
   onRefresh: () => void
+  onAppsChange: (apps: AdminOAuthApp[]) => void
 }) {
   const reduce = useReducedMotion()
+  const [showCreate, setShowCreate] = useState(false)
+  const [editingApp, setEditingApp] = useState<AdminOAuthApp | null>(null)
+  const [confirmDeleteApp, setConfirmDeleteApp] = useState<AdminOAuthApp | null>(null)
+  const [newSecret, setNewSecret] = useState<{ clientId: string; clientSecret: string } | null>(null)
 
   const activeApps = apps.filter((a) => a.isActive)
   const inactiveApps = apps.filter((a) => !a.isActive)
+
+  const handleToggle = async (app: AdminOAuthApp) => {
+    try {
+      const res = await adminApi.updateOAuthApp(app.id, { isActive: !app.isActive })
+      onAppsChange(apps.map((a) => (a.id === app.id ? res.data : a)))
+    } catch {}
+  }
+
+  const handleRefreshSecret = async (app: AdminOAuthApp) => {
+    try {
+      const res = await adminApi.refreshOAuthAppSecret(app.id)
+      setNewSecret(res.data)
+    } catch {}
+  }
+
+  const handleDelete = async (app: AdminOAuthApp) => {
+    try {
+      await adminApi.deleteOAuthApp(app.id)
+      onAppsChange(apps.filter((a) => a.id !== app.id))
+      setConfirmDeleteApp(null)
+    } catch {}
+  }
+
+  const handleCreated = (app: AdminOAuthApp) => {
+    onAppsChange([app, ...apps])
+    setShowCreate(false)
+  }
+
+  const handleUpdated = (app: AdminOAuthApp) => {
+    onAppsChange(apps.map((a) => (a.id === app.id ? app : a)))
+    setEditingApp(null)
+  }
 
   return (
     <motion.div
@@ -605,17 +650,17 @@ function OAuthTab({
           >
             <ArrowsClockwise size={13} weight="light" />
           </button>
-          <Link
-            href="/oauth/new"
+          <button
+            onClick={() => setShowCreate(true)}
             className="group relative inline-flex items-center gap-2 h-9 px-5 rounded-full text-[12px] font-medium tracking-wide overflow-hidden transition-all duration-500 bg-starlight text-void"
           >
-            <Key size={13} weight="light" className="relative z-10" />
+            <Plus size={13} weight="bold" className="relative z-10" />
             <span className="relative z-10">锻造新星图仪</span>
-          </Link>
+          </button>
         </div>
       </div>
 
-      {apps.length === 0 ? (
+      {apps.length === 0 && !showCreate ? (
         <div className="glass rounded-2xl p-10 text-center card-noise relative overflow-hidden">
           <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full pointer-events-none opacity-50"
             style={{ background: "radial-gradient(circle, rgba(184,168,217,0.12) 0%, transparent 60%)" }}
@@ -626,30 +671,57 @@ function OAuthTab({
             <p className="text-bone/40 text-[13px] font-light max-w-[36ch] mx-auto mb-6">
               要让 new-api 或其他应用通过 StarlightMail 登录，请先锻造一只星图仪。
             </p>
-            <Link
-              href="/oauth/new"
+            <button
+              onClick={() => setShowCreate(true)}
               className="group relative inline-flex items-center gap-2 h-10 px-6 rounded-full text-[12.5px] font-medium tracking-wide overflow-hidden transition-all duration-500 bg-starlight text-void"
             >
-              <Key size={14} weight="light" className="relative z-10" />
+              <Plus size={14} weight="bold" className="relative z-10" />
               <span className="relative z-10">锻造第一只</span>
-            </Link>
+            </button>
           </div>
         </div>
       ) : (
         <>
-          <SectionEyebrow label="运行中" />
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5 mb-8">
-            {activeApps.map((app, i) => (
-              <OAuthManagementCard key={app.id} app={app} index={i} />
-            ))}
-          </div>
+          {showCreate && (
+            <CreateOAuthAppForm
+              onCreated={handleCreated}
+              onCancel={() => setShowCreate(false)}
+            />
+          )}
+
+          {activeApps.length > 0 && (
+            <>
+              <SectionEyebrow label="运行中" />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5 mb-8">
+                {activeApps.map((app, i) => (
+                  <OAuthManagementCard
+                    key={app.id}
+                    app={app}
+                    index={i}
+                    onToggle={() => handleToggle(app)}
+                    onEdit={() => setEditingApp(app)}
+                    onRefreshSecret={() => handleRefreshSecret(app)}
+                    onDelete={() => setConfirmDeleteApp(app)}
+                  />
+                ))}
+              </div>
+            </>
+          )}
 
           {inactiveApps.length > 0 && (
             <>
               <SectionEyebrow label="已停用" />
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5">
                 {inactiveApps.map((app, i) => (
-                  <OAuthManagementCard key={app.id} app={app} index={i} />
+                  <OAuthManagementCard
+                    key={app.id}
+                    app={app}
+                    index={i}
+                    onToggle={() => handleToggle(app)}
+                    onEdit={() => setEditingApp(app)}
+                    onRefreshSecret={() => handleRefreshSecret(app)}
+                    onDelete={() => setConfirmDeleteApp(app)}
+                  />
                 ))}
               </div>
             </>
@@ -657,9 +729,141 @@ function OAuthTab({
         </>
       )}
 
+      {newSecret && (
+        <SecretRevealBanner
+          clientId={newSecret.clientId}
+          clientSecret={newSecret.clientSecret}
+          onDismiss={() => setNewSecret(null)}
+        />
+      )}
+
       <div className="editorial-divider my-12" />
 
       <NewApiSetupGuide />
+
+      <AnimatePresence>
+        {editingApp && (
+          <EditOAuthAppModal
+            app={editingApp}
+            onClose={() => setEditingApp(null)}
+            onSaved={handleUpdated}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {confirmDeleteApp && (
+          <DeleteOAuthAppDialog
+            app={confirmDeleteApp}
+            onCancel={() => setConfirmDeleteApp(null)}
+            onConfirm={() => handleDelete(confirmDeleteApp)}
+          />
+        )}
+      </AnimatePresence>
+    </motion.div>
+  )
+}
+
+function OAuthManagementCard({
+  app,
+  index,
+  onToggle,
+  onEdit,
+  onRefreshSecret,
+  onDelete,
+}: {
+  app: AdminOAuthApp
+  index: number
+  onToggle: () => void
+  onEdit: () => void
+  onRefreshSecret: () => void
+  onDelete: () => void
+}) {
+  const reduce = useReducedMotion()
+  return (
+    <motion.div
+      initial={reduce ? false : { opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.6, delay: index * 0.05, ease: [0.16, 1, 0.3, 1] }}
+      className="group relative glass rounded-2xl p-6 md:p-7 overflow-hidden card-noise hover:border-starlight/30 transition-colors duration-700"
+    >
+      <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-1000 pointer-events-none"
+        style={{ background: "radial-gradient(circle, rgba(212,182,140,0.14) 0%, transparent 60%)" }}
+      />
+      <div className="relative">
+        <div className="flex items-start justify-between mb-4">
+          <div className="flex items-center gap-3">
+            <span className="w-10 h-10 rounded-full border border-white/[0.08] bg-white/[0.02] flex items-center justify-center text-starlight">
+              <Key size={16} weight="light" />
+            </span>
+            <div>
+              <h3 className="text-display text-[18px] text-bone leading-tight">{app.name}</h3>
+              {app.ownerEmail && <span className="text-[11.5px] text-bone/40 font-light">{app.ownerEmail}</span>}
+            </div>
+          </div>
+          <span className={`inline-flex items-center gap-1.5 text-[11px] tracking-[0.18em] uppercase ${app.isActive ? "text-starlight/80" : "text-bone/35"}`}>
+            {app.isActive ? <CheckCircle size={11} weight="fill" className="text-starlight" /> : <Circle size={11} weight="light" className="text-bone/35" />}
+            {app.isActive ? "运行中" : "已停用"}
+          </span>
+        </div>
+
+        {app.description && (
+          <p className="text-bone/50 text-[12.5px] leading-[1.7] font-light mb-4 line-clamp-2">{app.description}</p>
+        )}
+
+        <div className="flex flex-wrap gap-1.5 mb-4">
+          {app.scopes.slice(0, 4).map((s) => (
+            <span key={s} className="text-[10px] font-mono uppercase tracking-[0.16em] px-1.5 py-0.5 rounded border border-white/[0.06] bg-white/[0.02] text-bone/50">
+              {SCOPE_LABELS[s]?.name.split(" · ")[0] ?? s}
+            </span>
+          ))}
+          {app.scopes.length > 4 && <span className="text-[10px] font-mono text-bone/30">+{app.scopes.length - 4}</span>}
+        </div>
+
+        <div className="pt-4 border-t border-white/[0.04] flex items-center justify-between">
+          <div className="text-mono-cosmic text-bone/25 text-[10.5px]">
+            <span>Client ID</span>
+            <span className="ml-2 text-bone/40">{app.clientId.slice(0, 12)}…</span>
+          </div>
+          <div className="text-mono-cosmic text-bone/25 text-[10.5px]">
+            {app.createdAt ? new Date(app.createdAt).toLocaleDateString("zh-CN") : "—"}
+          </div>
+        </div>
+
+        <div className="pt-3 mt-3 border-t border-white/[0.04] flex items-center gap-2 flex-wrap">
+          <button
+            onClick={onToggle}
+            className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11px] tracking-wide transition-all duration-300 border ${
+              app.isActive
+                ? "border-starlight/20 bg-starlight/[0.06] text-starlight/70 hover:bg-starlight/[0.12]"
+                : "border-white/[0.08] bg-white/[0.02] text-bone/45 hover:text-bone/70 hover:border-white/[0.16]"
+            }`}
+          >
+            {app.isActive ? "停用" : "启用"}
+          </button>
+          <button
+            onClick={onEdit}
+            className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-[11px] text-bone/45 hover:text-bone/70 hover:border-white/[0.16] transition-all duration-300"
+          >
+            <PencilSimpleLine size={11} weight="light" />
+            编辑
+          </button>
+          <button
+            onClick={onRefreshSecret}
+            className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-[11px] text-bone/45 hover:text-bone/70 hover:border-white/[0.16] transition-all duration-300"
+          >
+            <ArrowsClockwise size={11} weight="light" />
+            刷新密钥
+          </button>
+          <button
+            onClick={onDelete}
+            className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg border border-starlight/10 bg-starlight/[0.02] text-[11px] text-starlight/60 hover:text-starlight hover:border-starlight/30 hover:bg-starlight/[0.06] transition-all duration-300"
+          >
+            <Trash size={11} weight="light" />
+            销毁
+          </button>
+        </div>
+      </div>
     </motion.div>
   )
 }
@@ -766,59 +970,502 @@ function StatCard({ label, value }: { label: string; value: number }) {
   )
 }
 
-function OAuthManagementCard({ app, index }: { app: AdminOAuthApp; index: number }) {
-  const reduce = useReducedMotion()
-  return (
-    <motion.div
-      initial={reduce ? false : { opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.6, delay: index * 0.05, ease: [0.16, 1, 0.3, 1] }}
-      className="group relative glass rounded-2xl p-6 md:p-7 overflow-hidden card-noise hover:border-starlight/30 transition-colors duration-700"
-    >
-      <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-1000 pointer-events-none"
-        style={{ background: "radial-gradient(circle, rgba(212,182,140,0.14) 0%, transparent 60%)" }}
-      />
-      <div className="relative">
-        <div className="flex items-start justify-between mb-4">
-          <div className="flex items-center gap-3">
-            <span className="w-10 h-10 rounded-full border border-white/[0.08] bg-white/[0.02] flex items-center justify-center text-starlight">
-              <Key size={16} weight="light" />
-            </span>
-            <div>
-              <h3 className="text-display text-[18px] text-bone leading-tight">{app.name}</h3>
-              <span className="text-[11.5px] text-bone/40 font-light">{app.ownerEmail}</span>
+function CreateOAuthAppForm({
+  onCreated,
+  onCancel,
+}: {
+  onCreated: (app: AdminOAuthApp) => void
+  onCancel: () => void
+}) {
+  const [name, setName] = useState("")
+  const [description, setDescription] = useState("")
+  const [redirectUri, setRedirectUri] = useState("")
+  const [scopes, setScopes] = useState<string[]>(["profile", "email"])
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [created, setCreated] = useState<AdminOAuthApp | null>(null)
+  const [createdSecret, setCreatedSecret] = useState<string | null>(null)
+
+  const canSubmit = name.trim().length > 0 && redirectUri.trim().length > 0 && scopes.length > 0 && !submitting
+
+  const onSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!canSubmit) return
+    setSubmitting(true)
+    setError(null)
+    try {
+      const res = await adminApi.createOAuthApp({
+        name: name.trim(),
+        description: description.trim(),
+        redirectUri: redirectUri.trim(),
+        scopes,
+      })
+      setCreated(res.data)
+      setCreatedSecret(res.data.clientSecret)
+      onCreated(res.data)
+    } catch (e) {
+      const msg = e instanceof ApiError ? e.message : "锻造失败，请稍后重试"
+      setError(msg)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (created && createdSecret) {
+    return (
+      <div className="glass rounded-2xl p-8 card-noise relative overflow-hidden mb-8">
+        <div className="absolute -top-20 -right-20 w-72 h-72 rounded-full pointer-events-none opacity-60"
+          style={{ background: "radial-gradient(circle, rgba(212,182,140,0.15) 0%, transparent 60%)" }}
+        />
+        <div className="relative">
+          <div className="flex items-center gap-3 mb-5">
+            <span className="w-8 h-px bg-starlight/60" />
+            <span className="text-mono-cosmic text-starlight/80">已铸 · 落印完成</span>
+          </div>
+          <h3 className="text-display text-[22px] text-bone mb-2">
+            <span className="italic font-light text-starlight/90">「{created.name}」</span> 的密钥已在掌中。
+          </h3>
+          <p className="text-bone/55 text-[13px] font-light leading-[1.8] mb-6">
+            client_id 可随时查看；client_secret 仅在本次完整呈现，请妥善抄录。
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-4">
+              <div className="text-mono-cosmic text-bone/45 mb-2">client_id</div>
+              <div className="font-mono text-[12px] text-bone/85 break-all select-all">{created.clientId}</div>
+            </div>
+            <div className="rounded-xl border border-starlight/20 bg-starlight/[0.04] p-4">
+              <div className="text-mono-cosmic text-starlight/70 mb-2">client_secret · 仅此一次</div>
+              <div className="font-mono text-[12px] text-bone/85 break-all select-all">{createdSecret}</div>
             </div>
           </div>
-          <span className={`inline-flex items-center gap-1.5 text-[11px] tracking-[0.18em] uppercase ${app.isActive ? "text-starlight/80" : "text-bone/35"}`}>
-            {app.isActive ? <CheckCircle size={11} weight="fill" className="text-starlight" /> : <Circle size={11} weight="light" className="text-bone/35" />}
-            {app.isActive ? "运行中" : "已停用"}
-          </span>
-        </div>
-
-        {app.description && (
-          <p className="text-bone/50 text-[12.5px] leading-[1.7] font-light mb-4 line-clamp-2">{app.description}</p>
-        )}
-
-        <div className="flex flex-wrap gap-1.5 mb-4">
-          {app.scopes.slice(0, 4).map((s) => (
-            <span key={s} className="text-[10px] font-mono uppercase tracking-[0.16em] px-1.5 py-0.5 rounded border border-white/[0.06] bg-white/[0.02] text-bone/50">
-              {SCOPE_LABELS[s]?.name.split(" · ")[0] ?? s}
-            </span>
-          ))}
-          {app.scopes.length > 4 && <span className="text-[10px] font-mono text-bone/30">+{app.scopes.length - 4}</span>}
-        </div>
-
-        <div className="pt-4 border-t border-white/[0.04] flex items-center justify-between">
-          <div className="text-mono-cosmic text-bone/25 text-[10.5px]">
-            <span>Client ID</span>
-            <span className="ml-2 text-bone/40">{app.clientId.slice(0, 12)}…</span>
-          </div>
-          <div className="text-mono-cosmic text-bone/25 text-[10.5px]">
-            {app.createdAt ? new Date(app.createdAt).toLocaleDateString("zh-CN") : "—"}
+          <div className="mt-6 flex justify-end">
+            <button
+              onClick={onCancel}
+              className="inline-flex items-center gap-2 h-9 px-5 rounded-full text-[12px] font-medium tracking-wide bg-starlight text-void transition-all duration-500"
+            >
+              <Check size={13} weight="light" />
+              已妥善保管
+            </button>
           </div>
         </div>
       </div>
-    </motion.div>
+    )
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="glass rounded-2xl p-8 card-noise relative overflow-hidden mb-8">
+      <div className="absolute -top-20 -right-20 w-72 h-72 rounded-full pointer-events-none opacity-60"
+        style={{ background: "radial-gradient(circle, rgba(184,168,217,0.12) 0%, transparent 60%)" }}
+      />
+      <div className="relative">
+        <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center gap-3">
+            <span className="w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)]" />
+            <span className="text-mono-cosmic text-bone/55">新铸 · 锻造新星图仪</span>
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="text-bone/40 hover:text-bone transition-colors duration-500"
+          >
+            <X size={16} weight="light" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div>
+            <label className="block text-mono-cosmic text-bone/40 mb-2.5">
+              名称 <Asterisk size={9} weight="bold" className="text-starlight/70 inline" />
+            </label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="例如 · new-api"
+              maxLength={64}
+              className="w-full h-12 px-4 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[14px] text-bone placeholder:text-bone/30 focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500 font-light"
+            />
+          </div>
+          <div>
+            <label className="block text-mono-cosmic text-bone/40 mb-2.5">
+              回调地址 <Asterisk size={9} weight="bold" className="text-starlight/70 inline" />
+            </label>
+            <input
+              type="url"
+              value={redirectUri}
+              onChange={(e) => setRedirectUri(e.target.value)}
+              placeholder="https://your-app.com/oauth/callback"
+              className="w-full h-12 px-4 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[13.5px] text-bone placeholder:text-bone/30 focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500 font-mono"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-mono-cosmic text-bone/40 mb-2.5">描述</label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              rows={2}
+              maxLength={240}
+              placeholder="一句话讲清它要做的事"
+              className="w-full px-4 py-3 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[14px] text-bone placeholder:text-bone/30 focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500 font-light leading-[1.7] resize-none"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <div className="flex items-center justify-between mb-3.5">
+              <label className="text-mono-cosmic text-bone/40">
+                权限范围 · 至少选一项 <Asterisk size={9} weight="bold" className="text-starlight/70 inline ml-1" />
+              </label>
+              <span className="text-mono-cosmic text-bone/30">{scopes.length} 选中</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {["profile", "email", "read:mail", "write:mail"].map((s) => {
+                const label = SCOPE_LABELS[s]
+                const selected = scopes.includes(s)
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setScopes((prev) => prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s])}
+                    className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11px] font-mono uppercase tracking-[0.12em] border transition-all duration-300 ${
+                      selected
+                        ? "border-starlight/30 bg-starlight/[0.08] text-starlight"
+                        : "border-white/[0.06] bg-white/[0.02] text-bone/40 hover:border-white/[0.16]"
+                    }`}
+                  >
+                    {selected && <Check size={10} weight="bold" />}
+                    {label?.name.split(" · ")[0] ?? s}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+
+        {error && (
+          <div className="mt-4 rounded-xl border border-starlight/30 bg-starlight/[0.04] p-3 text-[12.5px] text-bone/70 leading-[1.7] font-light">
+            {error}
+          </div>
+        )}
+
+        <div className="mt-6 flex items-center justify-between">
+          <span className="text-[12px] text-bone/40 font-light">锻造后，client_secret 将仅出现一次。</span>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="h-9 px-4 rounded-full text-[12px] text-bone/45 hover:text-bone transition-colors duration-500"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              className="inline-flex items-center gap-2 h-9 px-5 rounded-full text-[12px] font-medium tracking-wide bg-starlight text-void transition-all duration-500 disabled:opacity-40"
+            >
+              {submitting ? "铸造中…" : "铸造 · 落印"}
+              <ArrowUpRight size={12} weight="light" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </form>
+  )
+}
+
+function EditOAuthAppModal({
+  app,
+  onClose,
+  onSaved,
+}: {
+  app: AdminOAuthApp
+  onClose: () => void
+  onSaved: (app: AdminOAuthApp) => void
+}) {
+  const [name, setName] = useState(app.name)
+  const [description, setDescription] = useState(app.description)
+  const [redirectUri, setRedirectUri] = useState(app.redirectUri)
+  const [scopes, setScopes] = useState<string[]>(app.scopes)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const canSubmit = name.trim().length > 0 && redirectUri.trim().length > 0 && scopes.length > 0 && !saving
+
+  const onSave = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!canSubmit) return
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await adminApi.updateOAuthApp(app.id, {
+        name: name.trim(),
+        description: description.trim(),
+        redirectUri: redirectUri.trim(),
+        scopes,
+      })
+      onSaved(res.data)
+    } catch (e) {
+      const msg = e instanceof ApiError ? e.message : "更新失败"
+      setError(msg)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={onClose}
+        className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
+      />
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 20 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96, y: 20 }}
+        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+        className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      >
+        <div className="glass-strong rounded-2xl p-8 max-w-lg w-full card-noise relative overflow-hidden">
+          <div className="absolute -top-20 -right-20 w-72 h-72 rounded-full pointer-events-none opacity-60"
+            style={{ background: "radial-gradient(circle, rgba(212,182,140,0.15) 0%, transparent 60%)" }}
+          />
+          <div className="relative">
+            <button onClick={onClose} className="absolute top-0 right-0 text-bone/40 hover:text-bone transition-colors duration-500">
+              <X size={16} weight="light" />
+            </button>
+            <div className="flex items-center gap-3 mb-5">
+              <span className="w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)]" />
+              <span className="text-mono-cosmic text-bone/55">编辑 · {app.name}</span>
+            </div>
+            <form onSubmit={onSave} className="space-y-5">
+              <div>
+                <label className="block text-mono-cosmic text-bone/40 mb-2">名称</label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full h-11 px-4 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[14px] text-bone focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500 font-light"
+                />
+              </div>
+              <div>
+                <label className="block text-mono-cosmic text-bone/40 mb-2">描述</label>
+                <textarea
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  rows={2}
+                  className="w-full px-4 py-3 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[14px] text-bone focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500 font-light resize-none"
+                />
+              </div>
+              <div>
+                <label className="block text-mono-cosmic text-bone/40 mb-2">回调地址</label>
+                <input
+                  type="url"
+                  value={redirectUri}
+                  onChange={(e) => setRedirectUri(e.target.value)}
+                  className="w-full h-11 px-4 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[13px] text-bone font-mono focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-mono-cosmic text-bone/40">权限</label>
+                  <span className="text-mono-cosmic text-bone/30">{scopes.length} 选中</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {["profile", "email", "read:mail", "write:mail"].map((s) => {
+                    const label = SCOPE_LABELS[s]
+                    const selected = scopes.includes(s)
+                    return (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setScopes((prev) => prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s])}
+                        className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[10.5px] font-mono uppercase tracking-[0.12em] border transition-all duration-300 ${
+                          selected
+                            ? "border-starlight/30 bg-starlight/[0.08] text-starlight"
+                            : "border-white/[0.06] bg-white/[0.02] text-bone/40 hover:border-white/[0.16]"
+                        }`}
+                      >
+                        {selected && <Check size={9} weight="bold" />}
+                        {label?.name.split(" · ")[0] ?? s}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {error && (
+                <div className="rounded-xl border border-starlight/30 bg-starlight/[0.04] p-3 text-[12px] text-bone/70 font-light">
+                  {error}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="h-9 px-4 rounded-full text-[12px] text-bone/45 hover:text-bone transition-colors duration-500"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={!canSubmit}
+                  className="inline-flex items-center gap-2 h-9 px-5 rounded-full text-[12px] font-medium tracking-wide bg-starlight text-void transition-all duration-500 disabled:opacity-40"
+                >
+                  {saving ? "保存中…" : "保存"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </motion.div>
+    </>
+  )
+}
+
+function DeleteOAuthAppDialog({
+  app,
+  onCancel,
+  onConfirm,
+}: {
+  app: AdminOAuthApp
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const [typed, setTyped] = useState("")
+  const [busy, setBusy] = useState(false)
+
+  const onDoDelete = async () => {
+    setBusy(true)
+    await onConfirm()
+    setBusy(false)
+  }
+
+  return (
+    <>
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={onCancel}
+        className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
+      />
+      <motion.div
+        initial={{ y: 12, scale: 0.98, opacity: 0 }}
+        animate={{ y: 0, scale: 1, opacity: 1 }}
+        exit={{ y: 8, scale: 0.98, opacity: 0 }}
+        transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+        onClick={(e) => e.stopPropagation()}
+        className="fixed inset-0 z-50 flex items-center justify-center p-5"
+      >
+        <div className="relative w-full max-w-md glass-strong rounded-3xl p-8 overflow-hidden card-noise">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="absolute top-5 right-5 text-bone/40 hover:text-bone transition-colors duration-500"
+          >
+            <X size={14} weight="light" />
+          </button>
+          <div className="text-mono-cosmic text-starlight/80 mb-4">销毁 · 不可逆</div>
+          <h3 className="text-display text-[22px] leading-[1.2] text-bone mb-3">
+            确认销毁「{app.name}」？
+          </h3>
+          <p className="text-bone/60 text-[13.5px] leading-[1.85] font-light mb-5">
+            此动作不可撤销 — 该 client_secret 与所有已签发的 access_token 将立即失效。
+          </p>
+          <label className="block text-mono-cosmic text-bone/40 mb-2.5">
+            输入应用名以确认
+          </label>
+          <input
+            type="text"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder={app.name}
+            className="w-full h-11 px-4 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[14px] text-bone placeholder:text-bone/30 focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500 font-light"
+          />
+          <div className="mt-6 flex items-center justify-end gap-3">
+            <button
+              onClick={onCancel}
+              className="h-9 px-4 rounded-full text-[12px] text-bone/45 hover:text-bone transition-colors duration-500"
+            >
+              取消
+            </button>
+            <button
+              onClick={onDoDelete}
+              disabled={typed !== app.name || busy}
+              className="inline-flex items-center gap-2 h-9 px-5 rounded-full text-[12px] font-medium tracking-wide bg-starlight/80 text-void transition-all duration-500 disabled:opacity-40"
+            >
+              <Trash size={13} weight="light" />
+              {busy ? "销毁中…" : "确认销毁"}
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    </>
+  )
+}
+
+function SecretRevealBanner({
+  clientId,
+  clientSecret,
+  onDismiss,
+}: {
+  clientId: string
+  clientSecret: string
+  onDismiss: () => void
+}) {
+  const [copied, setCopied] = useState<"id" | "secret" | null>(null)
+
+  const copy = async (text: string, which: "id" | "secret") => {
+    await navigator.clipboard.writeText(text)
+    setCopied(which)
+    setTimeout(() => setCopied(null), 2000)
+  }
+
+  return (
+    <div className="glass rounded-2xl p-6 card-noise relative overflow-hidden mb-8 border border-starlight/20">
+      <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full pointer-events-none opacity-50"
+        style={{ background: "radial-gradient(circle, rgba(212,182,140,0.14) 0%, transparent 60%)" }}
+      />
+      <div className="relative">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-3">
+            <span className="w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)] animate-pulse" />
+            <span className="text-mono-cosmic text-starlight/80">新密钥已生成</span>
+          </div>
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="text-bone/40 hover:text-bone transition-colors duration-500"
+          >
+            <X size={14} weight="light" />
+          </button>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-mono-cosmic text-bone/40 text-[10px]">client_id</span>
+              <button onClick={() => copy(clientId, "id")} className="text-bone/30 hover:text-bone transition-colors duration-300">
+                <Copy size={11} weight="light" />
+              </button>
+            </div>
+            <div className="font-mono text-[12px] text-bone/75 break-all select-all">{clientId}</div>
+            {copied === "id" && <span className="text-[10px] text-starlight/70 mt-1">已复制</span>}
+          </div>
+          <div className="rounded-xl border border-starlight/20 bg-starlight/[0.04] p-3">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-mono-cosmic text-starlight/70 text-[10px]">client_secret · 仅此一次</span>
+              <button onClick={() => copy(clientSecret, "secret")} className="text-starlight/50 hover:text-starlight transition-colors duration-300">
+                <Copy size={11} weight="light" />
+              </button>
+            </div>
+            <div className="font-mono text-[12px] text-bone/85 break-all select-all">{clientSecret}</div>
+            {copied === "secret" && <span className="text-[10px] text-starlight/70 mt-1">已复制</span>}
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -1003,7 +1650,7 @@ function NewApiSetupGuide() {
               <div className="space-y-4">
                 <h4 className="text-[13px] text-bone/70 font-medium tracking-wide">步骤一：在 StarlightMail 创建 OAuth 应用</h4>
                 <p className="text-bone/55 text-[13px] font-light leading-[1.8]">
-                  前往 <Link href="/oauth/new" className="text-starlight hover:text-bone transition-colors duration-500">锻造星图仪</Link>，
+                  前往上方「锻造新星图仪」按钮，
                   创建一个新的 OAuth 应用。名称填 <code className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[12px] font-mono text-bone/70">new-api</code>，
                   Redirect URI 填写 new-api 的回调地址。
                 </p>

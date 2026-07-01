@@ -16,6 +16,11 @@ OAuth2 应用审计及详细统计指标。
   GET  /api/v1/admin/users/<id>       单用户详情
   PUT  /api/v1/admin/users/<id>       更新用户信息
   GET  /api/v1/admin/oauth-apps       全量 OAuth2 应用列表
+  POST /api/v1/admin/oauth-apps       创建 OAuth2 应用
+  GET  /api/v1/admin/oauth-apps/<id>  单应用详情
+  PUT  /api/v1/admin/oauth-apps/<id>  更新 OAuth2 应用
+  DELETE /api/v1/admin/oauth-apps/<id> 删除 OAuth2 应用
+  POST /api/v1/admin/oauth-apps/<id>/refresh  刷新 client_secret
   GET  /api/v1/admin/stats            详细系统指标
 """
 
@@ -493,6 +498,183 @@ class AdminOAuthAppListView(View):
         ]
 
         return JsonResponse({"data": apps_data})
+
+    def post(self, request):
+        user, err = require_staff(request)
+        if err:
+            return err
+
+        try:
+            body = json.loads(request.body)
+        except (json.JSONDecodeError, ValueError):
+            return JsonResponse({"error": "无效请求"}, status=400)
+
+        name = body.get("name", "").strip()
+        redirect_uri = body.get("redirectUri", "").strip()
+        scopes = body.get("scopes", [])
+        description = body.get("description", "").strip()
+
+        if not name:
+            return JsonResponse({"error": "应用名称不能为空"}, status=400)
+        if not redirect_uri:
+            return JsonResponse({"error": "回调地址不能为空"}, status=400)
+        if not isinstance(scopes, list) or len(scopes) == 0:
+            return JsonResponse({"error": "至少选择一项权限"}, status=400)
+
+        from django.contrib.auth.hashers import make_password
+        import secrets
+
+        raw_secret = secrets.token_urlsafe(48)
+        app = OAuth2Application.objects.create(
+            name=name,
+            description=description,
+            redirect_uri=redirect_uri,
+            allowed_scopes=scopes,
+            client_secret=make_password(raw_secret),
+            is_active=True,
+        )
+
+        return JsonResponse({
+            "data": {
+                "id": app.id,
+                "name": app.name,
+                "description": app.description,
+                "clientId": app.client_id,
+                "clientSecret": raw_secret,
+                "scopes": app.allowed_scopes,
+                "redirectUri": app.redirect_uri,
+                "isActive": app.is_active,
+                "createdAt": app.created_at.isoformat(),
+            }
+        }, status=201)
+
+
+# ---------------------------------------------------------------------------
+# GET/PUT/DELETE /api/v1/admin/oauth-apps/<id>
+# POST /api/v1/admin/oauth-apps/<id>/refresh
+# ---------------------------------------------------------------------------
+
+@method_decorator(csrf_exempt, name="dispatch")
+class AdminOAuthAppDetailView(View):
+
+    def get(self, request, app_id):
+        user, err = require_staff(request)
+        if err:
+            return err
+
+        try:
+            app = OAuth2Application.objects.select_related("owner").get(pk=app_id)
+        except OAuth2Application.DoesNotExist:
+            return JsonResponse({"error": "应用不存在"}, status=404)
+
+        return JsonResponse({
+            "data": {
+                "id": app.id,
+                "name": app.name,
+                "description": app.description,
+                "clientId": app.client_id,
+                "scopes": app.allowed_scopes,
+                "redirectUri": app.redirect_uri,
+                "isActive": app.is_active,
+                "ownerId": app.owner_id,
+                "ownerEmail": app.owner.email_address if app.owner else None,
+                "createdAt": app.created_at.isoformat(),
+                "lastUsedAt": None,
+            }
+        })
+
+    def put(self, request, app_id):
+        user, err = require_staff(request)
+        if err:
+            return err
+
+        try:
+            app = OAuth2Application.objects.get(pk=app_id)
+        except OAuth2Application.DoesNotExist:
+            return JsonResponse({"error": "应用不存在"}, status=404)
+
+        try:
+            body = json.loads(request.body)
+        except (json.JSONDecodeError, ValueError):
+            return JsonResponse({"error": "无效请求"}, status=400)
+
+        if "name" in body:
+            val = body["name"].strip()
+            if not val:
+                return JsonResponse({"error": "应用名称不能为空"}, status=400)
+            app.name = val
+        if "description" in body:
+            app.description = body["description"].strip()
+        if "redirectUri" in body:
+            val = body["redirectUri"].strip()
+            if not val:
+                return JsonResponse({"error": "回调地址不能为空"}, status=400)
+            app.redirect_uri = val
+        if "scopes" in body:
+            scopes = body["scopes"]
+            if not isinstance(scopes, list) or len(scopes) == 0:
+                return JsonResponse({"error": "至少选择一项权限"}, status=400)
+            app.allowed_scopes = scopes
+        if "isActive" in body:
+            app.is_active = bool(body["isActive"])
+
+        app.save()
+
+        return JsonResponse({
+            "data": {
+                "id": app.id,
+                "name": app.name,
+                "description": app.description,
+                "clientId": app.client_id,
+                "scopes": app.allowed_scopes,
+                "redirectUri": app.redirect_uri,
+                "isActive": app.is_active,
+                "ownerId": app.owner_id,
+                "ownerEmail": app.owner.email_address if app.owner else None,
+                "createdAt": app.created_at.isoformat(),
+            }
+        })
+
+    def delete(self, request, app_id):
+        user, err = require_staff(request)
+        if err:
+            return err
+
+        try:
+            app = OAuth2Application.objects.get(pk=app_id)
+        except OAuth2Application.DoesNotExist:
+            return JsonResponse({"error": "应用不存在"}, status=404)
+
+        app.delete()
+        return JsonResponse({"ok": True})
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class AdminOAuthAppRefreshView(View):
+
+    def post(self, request, app_id):
+        user, err = require_staff(request)
+        if err:
+            return err
+
+        try:
+            app = OAuth2Application.objects.get(pk=app_id)
+        except OAuth2Application.DoesNotExist:
+            return JsonResponse({"error": "应用不存在"}, status=404)
+
+        from django.contrib.auth.hashers import make_password
+        import secrets
+
+        raw_secret = secrets.token_urlsafe(48)
+        app.client_secret = make_password(raw_secret)
+        app.save(update_fields=["client_secret", "updated_at"])
+
+        return JsonResponse({
+            "data": {
+                "clientId": app.client_id,
+                "clientSecret": raw_secret,
+            }
+        })
 
 
 # ---------------------------------------------------------------------------

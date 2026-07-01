@@ -3,19 +3,17 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { motion } from "motion/react"
-import { Plus, Shield, SignOut } from "@phosphor-icons/react"
+import { Shield, SignOut } from "@phosphor-icons/react"
 import { Nebula } from "./Nebula"
 import { StarField } from "./StarField"
 import { Button } from "./Button"
-import { OAuthAppCard } from "./OAuthAppCard"
 import { OAuthScopeList } from "./OAuthScopeList"
 import { useAuth } from "@/hooks/useAuth"
 import { ApiError } from "@/lib/api"
-import { oauthApi, type OAuthApp, type AuthorizedApp } from "@/lib/oauthApi"
+import { oauthApi, type AuthorizedApp } from "@/lib/oauthApi"
 
 export function OAuthDashboard() {
   const { isAuthenticated, hydrated, email, logout } = useAuth()
-  const [apps, setApps] = useState<OAuthApp[]>([])
   const [authorized, setAuthorized] = useState<AuthorizedApp[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -31,10 +29,9 @@ export function OAuthDashboard() {
       setLoading(true)
       setError(null)
       try {
-        const [a, b] = await Promise.all([oauthApi.listApps(), oauthApi.listAuthorized()])
+        const res = await oauthApi.listAuthorized()
         if (cancelled) return
-        setApps(a.data ?? [])
-        setAuthorized(b.data ?? [])
+        setAuthorized(res.data ?? [])
       } catch (e) {
         if (cancelled) return
         const msg = e instanceof ApiError ? e.message : "无法加载数据"
@@ -67,45 +64,6 @@ export function OAuthDashboard() {
             <>
               <Section
                 index="I"
-                eyebrow="您制作的"
-                title={
-                  <>
-                    您亲手铸造的{" "}
-                    <span className="italic font-light text-starlight/90">星图仪</span>。
-                  </>
-                }
-                intro="每一只，都是您交给世界的一枚通行证。它们替您读，替您写，替您把字句放到陌生人能接住的地方。"
-                cta={
-                  <Button
-                    href="/oauth/new"
-                    variant="inverted"
-                    size="md"
-                    leading={<Plus size={13} weight="bold" />}
-                  >
-                    铸造新星图仪
-                  </Button>
-                }
-              >
-                {apps.length === 0 ? (
-                  <EmptyState
-                    title="还没有星图仪"
-                    body="铸造第一只，让另一扇窗能读到这封信。"
-                    ctaHref="/oauth/new"
-                    ctaLabel="开始铸造"
-                  />
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6">
-                    {apps.map((app) => (
-                      <OAuthAppCard key={app.id} app={app} href={`/oauth/${app.id}`} />
-                    ))}
-                  </div>
-                )}
-              </Section>
-
-              <div className="editorial-divider my-20 md:my-24" />
-
-              <Section
-                index="II"
                 eyebrow="已授权的"
                 title={
                   <>
@@ -139,7 +97,7 @@ export function OAuthDashboard() {
               <div className="editorial-divider my-20 md:my-24" />
 
               <Section
-                index="III"
+                index="II"
                 eyebrow="关于权限"
                 title={
                   <>
@@ -179,16 +137,14 @@ function Header({
         <span className="text-mono-cosmic text-bone/55">凭证台 · Identity Console</span>
       </div>
       <h1 className="text-display text-[clamp(2.5rem,6vw,4.5rem)] leading-[1.04] tracking-[-0.035em] text-bone max-w-[18ch]">
-        <span>为每一扇接入</span>
-        <br />
-        <span>这封信的窗，</span>
+        <span>您放行的</span>
         <br />
         <span>
-          发一张<span className="italic font-light text-starlight/90">通行证</span>。
+          <span className="italic font-light text-starlight/90">天外来客</span>。
         </span>
       </h1>
       <p className="mt-8 text-bone/60 text-[15.5px] leading-[1.9] font-light max-w-[52ch]">
-        在这张台前，您铸造、登记、撤销 —{" "}
+        在这张台前，您可以查看与撤销已授权的第三方应用 —{" "}
         <span className="text-bone/85">决定谁可以代您读，谁可以代您写。</span>
       </p>
       {authed && email && (
@@ -215,7 +171,6 @@ function Section({
   eyebrow,
   title,
   intro,
-  cta,
   children,
 }: {
   index: string
@@ -242,7 +197,6 @@ function Section({
           <p className="text-bone/55 text-[15px] md:text-[16px] leading-[1.9] font-light max-w-[44ch] mb-6">
             {intro}
           </p>
-          {cta}
         </div>
       </div>
       {children}
@@ -253,13 +207,9 @@ function Section({
 function EmptyState({
   title,
   body,
-  ctaHref,
-  ctaLabel,
 }: {
   title: string
   body: string
-  ctaHref?: string
-  ctaLabel?: string
 }) {
   return (
     <div className="relative glass rounded-2xl p-10 md:p-14 overflow-hidden card-noise">
@@ -272,14 +222,9 @@ function EmptyState({
       />
       <div className="relative flex flex-col items-center text-center">
         <div className="text-mono-cosmic text-bone/35 mb-3">{title}</div>
-        <p className="text-bone/60 text-[14px] leading-[1.85] font-light max-w-[36ch] mb-7">
+        <p className="text-bone/60 text-[14px] leading-[1.85] font-light max-w-[36ch]">
           {body}
         </p>
-        {ctaHref && ctaLabel && (
-          <Button href={ctaHref} variant="inverted" size="md">
-            {ctaLabel}
-          </Button>
-        )}
       </div>
     </div>
   )
@@ -375,7 +320,7 @@ function NotSignedIn() {
           <span className="italic font-light text-starlight/90">落座</span>。
         </h2>
         <p className="text-bone/55 text-[14.5px] leading-[1.9] font-light max-w-[40ch] mx-auto mb-9">
-          登录后，您方可铸造、登记、撤销星图仪。
+          登录后，您方可查看与撤销已授权的星图仪。
         </p>
         <div className="flex items-center justify-center gap-3">
           <Button href="/auth/login" variant="inverted" size="lg">
@@ -392,18 +337,13 @@ function NotSignedIn() {
 
 function LoadingState() {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6">
-      {[0, 1, 2, 3].map((i) => (
+    <div className="space-y-3">
+      {[0, 1, 2].map((i) => (
         <div
           key={i}
-          className="glass rounded-2xl p-7 md:p-8 h-[260px] animate-pulse"
+          className="glass rounded-xl p-6 h-[80px] animate-pulse"
           style={{ animationDelay: `${i * 80}ms` }}
-        >
-          <div className="h-3 w-20 bg-white/[0.05] rounded mb-6" />
-          <div className="h-5 w-2/3 bg-white/[0.06] rounded mb-3" />
-          <div className="h-3 w-full bg-white/[0.04] rounded mb-2" />
-          <div className="h-3 w-3/4 bg-white/[0.04] rounded" />
-        </div>
+        />
       ))}
     </div>
   )

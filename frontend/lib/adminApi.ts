@@ -14,6 +14,11 @@
  *  - GET   /api/v1/admin/users/<id>          → { data: AdminUser }
  *  - PUT   /api/v1/admin/users/<id>          → { data: AdminUser }
  *  - GET   /api/v1/admin/oauth-apps          → { data: AdminOAuthApp[] }
+ *  - POST  /api/v1/admin/oauth-apps          → { data: AdminOAuthApp & clientSecret }
+ *  - GET   /api/v1/admin/oauth-apps/<id>     → { data: AdminOAuthApp }
+ *  - PUT   /api/v1/admin/oauth-apps/<id>     → { data: AdminOAuthApp }
+ *  - DELETE/api/v1/admin/oauth-apps/<id>     → { ok: boolean }
+ *  - POST  /api/v1/admin/oauth-apps/<id>/refresh → { data: { clientId, clientSecret } }
  *  - GET   /api/v1/admin/stats               → SystemMetrics
  */
 
@@ -39,6 +44,7 @@ export interface AdminOAuthApp {
   name: string
   description: string
   clientId: string
+  clientSecret?: string
   scopes: string[]
   redirectUri: string
   ownerEmail: string
@@ -131,6 +137,40 @@ export const adminApi = {
 
   listOAuthApps() {
     return request<{ data: AdminOAuthApp[] }>("/admin/oauth-apps", { authType: "admin" })
+  },
+
+  createOAuthApp(payload: { name: string; description?: string; redirectUri: string; scopes: string[] }) {
+    return request<{ data: AdminOAuthApp & { clientSecret: string } }>("/admin/oauth-apps", {
+      method: "POST",
+      body: payload,
+      authType: "admin",
+    })
+  },
+
+  getOAuthApp(id: string) {
+    return request<{ data: AdminOAuthApp }>(`/admin/oauth-apps/${id}`, { authType: "admin" })
+  },
+
+  updateOAuthApp(id: string, payload: Partial<Pick<AdminOAuthApp, "name" | "description" | "redirectUri" | "scopes" | "isActive">>) {
+    return request<{ data: AdminOAuthApp }>(`/admin/oauth-apps/${id}`, {
+      method: "PUT",
+      body: payload,
+      authType: "admin",
+    })
+  },
+
+  deleteOAuthApp(id: string) {
+    return request<{ ok: boolean }>(`/admin/oauth-apps/${id}`, {
+      method: "DELETE",
+      authType: "admin",
+    })
+  },
+
+  refreshOAuthAppSecret(id: string) {
+    return request<{ data: { clientId: string; clientSecret: string } }>(
+      `/admin/oauth-apps/${id}/refresh`,
+      { method: "POST", authType: "admin" }
+    )
   },
 
   getSystemMetrics() {

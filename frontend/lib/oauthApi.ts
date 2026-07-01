@@ -6,14 +6,15 @@
  *  - POST  /oauth/authorize  {client_id, redirect_uri, scope, state, approved} → { redirect_url }
  *  - POST  /oauth/token     {grant_type, code/refresh_token, client_id, client_secret, redirect_uri} → token
  *  - GET   /oauth/userinfo  → { sub, name, email, scope }
- *  - GET   /api/v1/oauth/apps                              → 我创建的应用列表
- *  - POST  /api/v1/oauth/apps                              → 创建
- *  - GET   /api/v1/oauth/apps/<id>                         → 详情
- *  - PUT   /api/v1/oauth/apps/<id>                         → 更新
- *  - DELETE/api/v1/oauth/apps/<id>                         → 删除
- *  - POST  /api/v1/oauth/apps/<id>/refresh                 → 刷新 client_secret
  *  - GET   /api/v1/oauth/authorized                        → 我授权过的第三方应用
  *  - POST  /api/v1/oauth/authorized/<id>/revoke            → 撤销授权
+ *
+ * OAuth 应用的创建/编辑/删除/刷新密钥已移至管理员后台：
+ *  - POST  /api/v1/admin/oauth-apps          → 创建
+ *  - PUT   /api/v1/admin/oauth-apps/<id>     → 更新
+ *  - DELETE /api/v1/admin/oauth-apps/<id>    → 删除
+ *  - POST  /api/v1/admin/oauth-apps/<id>/refresh → 刷新密钥
+ * 详见 lib/adminApi.ts
  */
 
 import { request, apiConfig } from "./api"
@@ -121,34 +122,7 @@ export const oauthApi = {
     })
   },
 
-  // ── 用户管理端点（需 Bearer Token） ────────────────────
-  listApps() {
-    return request<{ data: OAuthApp[] }>("/oauth/apps")
-  },
-
-  createApp(payload: { name: string; description?: string; redirectUri: string; scopes: string[] }) {
-    return request<{ data: OAuthApp }>("/oauth/apps", { method: "POST", body: payload })
-  },
-
-  getApp(id: string) {
-    return request<{ data: OAuthApp }>(`/oauth/apps/${id}`)
-  },
-
-  updateApp(id: string, payload: Partial<Pick<OAuthApp, "name" | "description" | "redirectUri" | "scopes" | "isActive">>) {
-    return request<{ data: OAuthApp }>(`/oauth/apps/${id}`, { method: "PUT", body: payload })
-  },
-
-  deleteApp(id: string) {
-    return request<void>(`/oauth/apps/${id}`, { method: "DELETE" })
-  },
-
-  refreshSecret(id: string) {
-    return request<{ data: { clientId: string; clientSecret: string } }>(
-      `/oauth/apps/${id}/refresh`,
-      { method: "POST" }
-    )
-  },
-
+  // ── 用户端点（消费者视图） ────────────────────────────────
   listAuthorized() {
     return request<{ data: AuthorizedApp[] }>("/oauth/authorized")
   },

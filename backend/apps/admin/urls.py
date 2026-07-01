@@ -10,6 +10,11 @@
   GET  /api/v1/admin/users/<id>      → AdminUserDetailView 用户详情
   PUT  /api/v1/admin/users/<id>/update → AdminUserUpdateView 更新用户
   GET  /api/v1/admin/oauth-apps      → AdminOAuthAppListView OAuth2 应用列表
+  POST /api/v1/admin/oauth-apps      → AdminOAuthAppListView 创建 OAuth2 应用
+  GET  /api/v1/admin/oauth-apps/<id> → AdminOAuthAppDetailView 单应用详情
+  PUT  /api/v1/admin/oauth-apps/<id> → AdminOAuthAppDetailView 更新 OAuth2 应用
+  DELETE /api/v1/admin/oauth-apps/<id> → AdminOAuthAppDetailView 删除 OAuth2 应用
+  POST /api/v1/admin/oauth-apps/<id>/refresh → AdminOAuthAppRefreshView 刷新密钥
   GET  /api/v1/admin/stats           → AdminStatsView      系统指标
 """
 
@@ -21,6 +26,8 @@ from .views import (
     AdminLogoutView,
     AdminMeView,
     AdminOAuthAppListView,
+    AdminOAuthAppDetailView,
+    AdminOAuthAppRefreshView,
     AdminStatsView,
     AdminUserDetailView,
     AdminUserListView,
@@ -36,5 +43,7 @@ urlpatterns = [
     path("users/<int:user_id>", AdminUserDetailView.as_view(), name="admin_user_detail"),
     path("users/<int:user_id>/update", AdminUserUpdateView.as_view(), name="admin_user_update"),
     path("oauth-apps", AdminOAuthAppListView.as_view(), name="admin_oauth_app_list"),
+    path("oauth-apps/<int:app_id>", AdminOAuthAppDetailView.as_view(), name="admin_oauth_app_detail"),
+    path("oauth-apps/<int:app_id>/refresh", AdminOAuthAppRefreshView.as_view(), name="admin_oauth_app_refresh"),
     path("stats", AdminStatsView.as_view(), name="admin_stats"),
 ]
