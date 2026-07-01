@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     "apps.accounts",
     "apps.mail",
     "apps.oauth2",
+    "apps.admin",
 ]
 
 MIDDLEWARE = [
@@ -159,6 +160,7 @@ OAUTH2_REFRESH_TOKEN_EXPIRE_SECONDS = config.oauth2.refresh_token_expire_seconds
 
 SESSION_DEFAULT_TTL_SECONDS = 24 * 60 * 60
 ACTIVATION_TOKEN_TTL_SECONDS = 10 * 60
+ADMIN_SESSION_TTL_SECONDS = 24 * 60 * 60
 
 # ---------------------------------------------------------------------------
 # REST Framework

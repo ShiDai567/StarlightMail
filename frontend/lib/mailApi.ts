@@ -158,7 +158,7 @@ export const authApi = {
     return request<{ ok: boolean }>("/auth/logout", { method: "POST" })
   },
   me() {
-    return request<{ email: string; status: string; is_activated: boolean }>(
+    return request<{ email: string; status: string; is_activated: boolean; is_staff: boolean }>(
       "/auth/me"
     )
   },

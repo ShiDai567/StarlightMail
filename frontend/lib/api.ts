@@ -86,6 +86,8 @@ interface RequestOptions {
   base?: "api" | "oauth"
   /** 是否注入 Bearer Token，OAuth token 端点不需要 */
   withAuth?: boolean
+  /** 认证来源：mail 使用 slm_token，admin 使用 slm_admin_token */
+  authType?: "mail" | "admin"
   /** 超时毫秒，默认 15s */
   timeoutMs?: number
   /** 额外请求头（覆盖默认） */
@@ -110,6 +112,7 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
     query,
     base = "api",
     withAuth = true,
+    authType = "mail",
     timeoutMs = 15000,
     headers: extraHeaders,
   } = opts
@@ -124,7 +127,9 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
   }
   if (body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json"
   if (withAuth && !headers["Authorization"]) {
-    const t = getToken()
+    const t = authType === "admin"
+      ? (typeof window !== "undefined" ? window.localStorage.getItem("slm_admin_token") : null)
+      : getToken()
     if (t) headers["Authorization"] = `Bearer ${t}`
   }
 
@@ -163,7 +168,16 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
     const obj = (payload ?? {}) as { error?: string; message?: string; error_description?: string }
     const code = mapStatusToCode(res.status, obj.error)
     const message = obj.message || obj.error_description || obj.error || `请求失败 (${res.status})`
-    if (res.status === 401) setToken(null)
+    if (res.status === 401) {
+      if (authType === "admin") {
+        if (typeof window !== "undefined") {
+          window.localStorage.removeItem("slm_admin_token")
+          document.cookie = "slm_admin_token=; path=/; max-age=0; SameSite=Lax"
+        }
+      } else {
+        setToken(null)
+      }
+    }
     throw new ApiError(code, message, res.status, payload)
   }
 

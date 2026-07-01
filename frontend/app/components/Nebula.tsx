@@ -104,8 +104,10 @@ export function Nebula() {
   const [noWebGL, setNoWebGL] = useState(false)
 
   useEffect(() => {
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
     const canvas = canvasRef.current
     if (!canvas) return
+    if (prefersReducedMotion) return
     const gl = canvas.getContext("webgl", { antialias: false, alpha: false })
     if (!gl) {
       setNoWebGL(true)

@@ -1,0 +1,1034 @@
+"use client"
+
+import { useEffect, useState, useCallback } from "react"
+import { useRouter } from "next/navigation"
+import Link from "next/link"
+import { motion, AnimatePresence, useReducedMotion } from "motion/react"
+import {
+  Shield,
+  Users,
+  Key,
+  ChartBar,
+  ArrowsClockwise,
+  SignOut,
+  Star,
+  Envelope,
+  Eye,
+  PencilSimpleLine,
+  CheckCircle,
+  Circle,
+  Warning,
+  MagnifyingGlass,
+  CaretDown,
+  ArrowUpRight,
+  Clock,
+} from "@phosphor-icons/react"
+import { useAdminAuth } from "@/hooks/useAdminAuth"
+import { adminApi, type AdminUser, type AdminOAuthApp, type DashboardStats, type SystemMetrics, type PaginatedUsers } from "@/lib/adminApi"
+import { ApiError } from "@/lib/api"
+import { oauthApi, SCOPE_LABELS } from "@/lib/oauthApi"
+
+type Tab = "overview" | "users" | "oauth" | "metrics"
+
+export function AdminDashboard() {
+  const reduce = useReducedMotion()
+  const router = useRouter()
+  const { isAuthenticated, hydrated, username, nickname, logout } = useAdminAuth()
+  const [tab, setTab] = useState<Tab>("overview")
+  const [stats, setStats] = useState<DashboardStats | null>(null)
+  const [metrics, setMetrics] = useState<SystemMetrics | null>(null)
+  const [users, setUsers] = useState<PaginatedUsers | null>(null)
+  const [oauthApps, setOauthApps] = useState<AdminOAuthApp[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (hydrated && !isAuthenticated) router.replace("/auth/admin-login")
+  }, [hydrated, isAuthenticated, router])
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [d, o] = await Promise.all([adminApi.getDashboard(), adminApi.listOAuthApps()])
+      setStats(d)
+      setOauthApps(o.data ?? [])
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "加载失败")
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  const loadUsers = useCallback(async (page = 1, search = "") => {
+    try {
+      const res = await adminApi.listUsers({ page, pageSize: 20, search })
+      setUsers(res)
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "加载用户列表失败")
+    }
+  }, [])
+
+  const loadMetrics = useCallback(async () => {
+    try {
+      const res = await adminApi.getSystemMetrics()
+      setMetrics(res)
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "加载指标失败")
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isAuthenticated) return
+    loadDashboard()
+  }, [isAuthenticated, loadDashboard])
+
+  useEffect(() => {
+    if (tab === "users" && !users) loadUsers()
+    if (tab === "metrics" && !metrics) loadMetrics()
+    if (tab === "oauth" && oauthApps.length === 0) {
+      adminApi.listOAuthApps().then((r) => setOauthApps(r.data ?? [])).catch(() => {})
+    }
+  }, [tab])
+
+  const handleLogout = async () => {
+    await logout()
+    router.replace("/auth/admin-login")
+  }
+
+  if (!hydrated || !isAuthenticated) return <AdminGate />
+
+  const tabs: { key: Tab; label: string; icon: typeof Shield }[] = [
+    { key: "overview", label: "总览", icon: ChartBar },
+    { key: "users", label: "用户", icon: Users },
+    { key: "oauth", label: "OAuth 应用", icon: Key },
+    { key: "metrics", label: "指标", icon: ChartBar },
+  ]
+
+  return (
+    <div className="relative z-10 min-h-screen flex flex-col">
+      <header className="flex-shrink-0 border-b border-white/[0.06] bg-void/50 backdrop-blur-xl">
+        <div className="max-w-[1400px] mx-auto px-5 md:px-10 h-16 md:h-[68px] flex items-center gap-6">
+          <Link href="/mail" className="flex items-center gap-2.5 group">
+            <span className="relative w-6 h-6 flex items-center justify-center">
+              <span className="absolute inset-0 rounded-full bg-starlight/20 blur-md group-hover:bg-starlight/40 transition-all duration-700" />
+              <svg viewBox="0 0 24 24" className="relative w-4 h-4 text-starlight" aria-label="StarlightMail 星标">
+                <path d="M12 2 L13.5 9 L20 10.5 L13.5 12 L12 19 L10.5 12 L4 10.5 L10.5 9 Z" fill="currentColor" opacity="0.9" />
+              </svg>
+            </span>
+            <span className="text-display text-lg text-bone tracking-tight">StarlightMail</span>
+          </Link>
+
+          <div className="hidden md:flex items-center gap-1 ml-4">
+            {tabs.map((t) => (
+              <button
+                key={t.key}
+                onClick={() => setTab(t.key)}
+                className={`relative h-9 px-3.5 text-[12.5px] tracking-wide transition-colors duration-500 rounded-lg flex items-center gap-2 ${
+                  tab === t.key ? "text-bone bg-white/[0.05]" : "text-bone/45 hover:text-bone/70"
+                }`}
+              >
+                <t.icon size={14} weight="light" />
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1" />
+
+          <div className="flex items-center gap-3">
+            <div className="hidden md:flex items-center gap-2 text-[12px] text-bone/50">
+              <Shield size={13} weight="light" className="text-starlight/80" />
+              <span>{username}{nickname ? ` · ${nickname}` : ""}</span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider bg-starlight/10 text-starlight/80 border border-starlight/20">admin</span>
+            </div>
+            <button
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 text-[12px] text-bone/45 hover:text-bone transition-colors duration-500"
+            >
+              <SignOut size={13} weight="light" />
+              <span className="hidden md:inline">登出</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="md:hidden flex items-center gap-1 px-4 pb-2 overflow-x-auto">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className={`flex-shrink-0 h-8 px-3 text-[12px] tracking-wide transition-colors duration-500 rounded-lg flex items-center gap-1.5 ${
+                tab === t.key ? "text-bone bg-white/[0.05]" : "text-bone/45"
+              }`}
+            >
+              <t.icon size={13} weight="light" />
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-[1400px] mx-auto px-5 md:px-10 py-8 md:py-12 w-full">
+        <AnimatePresence mode="wait">
+          {error && !loading && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="flex items-start gap-2.5 px-4 py-3 rounded-xl border border-starlight/25 bg-starlight/[0.05] mb-8"
+            >
+              <Warning size={13} weight="light" className="text-starlight flex-shrink-0 mt-0.5" />
+              <span className="text-[12.5px] text-bone/75 leading-[1.6] font-light">{error}</span>
+            </motion.div>
+          )}
+
+          {tab === "overview" && (
+            <OverviewTab
+              stats={stats}
+              oauthApps={oauthApps}
+              loading={loading}
+              onRefresh={loadDashboard}
+            />
+          )}
+          {tab === "users" && (
+            <UsersTab
+              users={users}
+              onLoad={loadUsers}
+            />
+          )}
+          {tab === "oauth" && (
+            <OAuthTab
+              apps={oauthApps}
+              onRefresh={loadDashboard}
+            />
+          )}
+          {tab === "metrics" && (
+            <MetricsTab
+              metrics={metrics}
+              onRefresh={loadMetrics}
+            />
+          )}
+        </AnimatePresence>
+      </main>
+    </div>
+  )
+}
+
+function AdminGate() {
+  return (
+    <div className="h-screen flex items-center justify-center text-bone/50 text-[13px]">
+      <span className="inline-flex items-center gap-2">
+        <ArrowsClockwise size={13} weight="light" className="animate-spin text-starlight" />
+        <span>验明身份中 ...</span>
+      </span>
+    </div>
+  )
+}
+
+function OverviewTab({
+  stats,
+  oauthApps,
+  loading,
+  onRefresh,
+}: {
+  stats: DashboardStats | null
+  oauthApps: AdminOAuthApp[]
+  loading: boolean
+  onRefresh: () => void
+}) {
+  const reduce = useReducedMotion()
+
+  if (loading) return <OverviewSkeleton />
+
+  if (!stats) return null
+
+  const cards = [
+    { label: "总用户", value: stats.totalUsers, icon: Users, accent: "text-starlight" },
+    { label: "活跃用户", value: stats.activeUsers, icon: CheckCircle, accent: "text-emerald-400" },
+    { label: "待激活", value: stats.pendingUsers, icon: Clock, accent: "text-aurora" },
+    { label: "已禁用", value: stats.disabledUsers, icon: Warning, accent: "text-starlight-soft" },
+    { label: "OAuth 应用", value: stats.totalOAuthApps, icon: Key, accent: "text-nebula" },
+    { label: "活跃会话", value: stats.activeSessions, icon: Shield, accent: "text-starlight" },
+  ]
+
+  return (
+    <motion.div
+      key="overview"
+      initial={reduce ? false : { opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+    >
+      <div className="flex items-center justify-between mb-10">
+        <div>
+          <div className="flex items-center gap-3 mb-3">
+            <span className="w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)]" />
+            <span className="text-mono-cosmic text-bone/45">夜空总览 · Admin Dashboard</span>
+          </div>
+          <h1 className="text-display text-[clamp(2rem,4vw,3rem)] leading-[1.08] tracking-[-0.03em] text-bone">
+            系统天象图。
+          </h1>
+          <p className="mt-3 text-bone/55 text-[14.5px] leading-[1.85] font-light max-w-[48ch]">
+            每一个数字，都是这片星空里一盏灯的方位。
+          </p>
+        </div>
+        <button
+          onClick={onRefresh}
+          className="inline-flex items-center gap-2 h-9 px-4 rounded-full border border-white/[0.08] bg-white/[0.02] text-bone/55 hover:text-bone hover:border-white/[0.16] hover:bg-white/[0.04] transition-all duration-500 text-[12px]"
+        >
+          <ArrowsClockwise size={13} weight="light" />
+          <span>刷新</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 md:gap-5 mb-12">
+        {cards.map((c, i) => (
+          <motion.div
+            key={c.label}
+            initial={reduce ? false : { opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, delay: i * 0.06, ease: [0.16, 1, 0.3, 1] }}
+            className="group relative glass rounded-2xl p-5 md:p-6 overflow-hidden card-noise"
+          >
+            <div
+              className="absolute -top-16 -right-16 w-40 h-40 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-1000 pointer-events-none"
+              style={{ background: "radial-gradient(circle, rgba(212,182,140,0.12) 0%, transparent 60%)" }}
+            />
+            <div className="relative">
+              <div className="flex items-center gap-2 mb-4">
+                <c.icon size={15} weight="light" className={c.accent} />
+                <span className="text-mono-cosmic text-bone/40">{c.label}</span>
+              </div>
+              <div className="text-display text-[clamp(1.75rem,3vw,2.25rem)] leading-none text-bone">
+                {c.value}
+              </div>
+            </div>
+          </motion.div>
+        ))}
+      </div>
+
+      <div className="editorial-divider mb-12" />
+
+      <SectionEyebrow label="接入星图 · OAuth 应用总览" />
+      {oauthApps.length === 0 ? (
+        <div className="glass rounded-2xl p-10 text-center card-noise relative overflow-hidden">
+          <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full pointer-events-none opacity-50"
+            style={{ background: "radial-gradient(circle, rgba(184,168,217,0.12) 0%, transparent 60%)" }}
+          />
+          <div className="relative text-bone/50 text-[13px] font-light">暂无 OAuth 应用</div>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {oauthApps.map((app, i) => (
+            <motion.div
+              key={app.id}
+              initial={reduce ? false : { opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: i * 0.04 }}
+              className="group relative glass rounded-xl p-5 md:p-6 flex items-start gap-5 overflow-hidden card-noise hover:border-starlight/30 transition-colors duration-700"
+            >
+              <span className="w-9 h-9 rounded-full border border-white/[0.08] bg-white/[0.02] flex items-center justify-center text-starlight flex-shrink-0">
+                <Key size={15} weight="light" />
+              </span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-4 mb-1.5">
+                  <h4 className="text-display text-[18px] text-bone leading-tight truncate">{app.name}</h4>
+                  <div className="flex items-center gap-3 flex-shrink-0">
+                    <span className={`inline-flex items-center gap-1.5 text-[11px] tracking-[0.18em] uppercase ${app.isActive ? "text-starlight/80" : "text-bone/35"}`}>
+                      {app.isActive ? <CheckCircle size={11} weight="fill" className="text-starlight" /> : <Circle size={11} weight="light" className="text-bone/35" />}
+                      {app.isActive ? "运行中" : "已停用"}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-bone/50 text-[12.5px] font-light mb-2">{app.ownerEmail}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {app.scopes.slice(0, 4).map((s) => (
+                    <span key={s} className="text-[10px] font-mono uppercase tracking-[0.16em] px-1.5 py-0.5 rounded border border-white/[0.06] bg-white/[0.02] text-bone/50">
+                      {SCOPE_LABELS[s]?.name.split(" · ")[0] ?? s}
+                    </span>
+                  ))}
+                  {app.scopes.length > 4 && (
+                    <span className="text-[10px] font-mono text-bone/30">+{app.scopes.length - 4}</span>
+                  )}
+                </div>
+              </div>
+              <div className="text-mono-cosmic text-bone/25 flex-shrink-0 hidden md:block">
+                {app.clientId.slice(0, 8)}…
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  )
+}
+
+function OverviewSkeleton() {
+  return (
+    <div>
+      <div className="h-8 w-48 bg-white/[0.04] rounded mb-8 animate-pulse" />
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 md:gap-5 mb-12">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div key={i} className="glass rounded-2xl p-5 md:p-6 h-[120px] animate-pulse" style={{ animationDelay: `${i * 60}ms` }}>
+            <div className="h-3 w-16 bg-white/[0.05] rounded mb-4" />
+            <div className="h-8 w-12 bg-white/[0.06] rounded" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function UsersTab({
+  users,
+  onLoad,
+}: {
+  users: PaginatedUsers | null
+  onLoad: (page?: number, search?: string) => void
+}) {
+  const reduce = useReducedMotion()
+  const [search, setSearch] = useState("")
+  const [editingUser, setEditingUser] = useState<AdminUser | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveOk, setSaveOk] = useState(false)
+
+  const handleSearch = () => onLoad(1, search)
+
+  const handleUpdate = async (id: number, payload: Partial<AdminUser>) => {
+    setSaving(true)
+    setSaveOk(false)
+    try {
+      await adminApi.updateUser(id, payload)
+      setSaveOk(true)
+      setEditingUser(null)
+      onLoad(users?.page ?? 1, search)
+      setTimeout(() => setSaveOk(false), 2000)
+    } catch {}
+    setSaving(false)
+  }
+
+  return (
+    <motion.div
+      key="users"
+      initial={reduce ? false : { opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+    >
+      <div className="mb-10">
+        <div className="flex items-center gap-3 mb-3">
+          <span className="w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)]" />
+          <span className="text-mono-cosmic text-bone/45">席位管理</span>
+        </div>
+        <h1 className="text-display text-[clamp(2rem,4vw,3rem)] leading-[1.08] tracking-[-0.03em] text-bone mb-3">
+          观星者名册。
+        </h1>
+        <p className="text-bone/55 text-[14.5px] leading-[1.85] font-light max-w-[48ch]">
+          每一盏灯，都是一个入席者的坐标。您可以查看、管理他们的权限与状态。
+        </p>
+      </div>
+
+      <div className="flex items-center gap-3 mb-6">
+        <div className="group relative flex-1 max-w-[400px] h-10 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/30 transition-all duration-500">
+          <MagnifyingGlass size={14} weight="light" className="absolute left-4 top-1/2 -translate-y-1/2 text-bone/40" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleSearch()}
+            placeholder="搜索邮箱..."
+            className="w-full h-full pl-11 pr-4 bg-transparent text-[13px] text-bone placeholder:text-bone/30 focus:outline-none"
+          />
+        </div>
+        <button onClick={handleSearch} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-bone text-void text-[12.5px] font-medium tracking-wide hover:bg-starlight transition-colors duration-500">
+          搜索
+        </button>
+      </div>
+
+      {saveOk && (
+        <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-starlight/25 bg-starlight/[0.05] mb-6 text-[12.5px] text-starlight">
+          <CheckCircle size={13} weight="light" />
+          <span>已保存</span>
+        </div>
+      )}
+
+      {!users ? (
+        <div className="space-y-3">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="glass rounded-xl p-5 h-[64px] animate-pulse" style={{ animationDelay: `${i * 40}ms` }} />
+          ))}
+        </div>
+      ) : users.users.length === 0 ? (
+        <div className="glass rounded-2xl p-10 text-center card-noise relative overflow-hidden">
+          <div className="text-bone/50 text-[13px] font-light">没有找到匹配的用户</div>
+        </div>
+      ) : (
+        <div className="glass rounded-2xl overflow-hidden card-noise">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead>
+                <tr className="border-b border-white/[0.06]">
+                  <th className="px-5 py-3.5 text-mono-cosmic text-bone/35 text-[10px] font-normal">邮箱</th>
+                  <th className="px-5 py-3.5 text-mono-cosmic text-bone/35 text-[10px] font-normal hidden md:table-cell">昵称</th>
+                  <th className="px-5 py-3.5 text-mono-cosmic text-bone/35 text-[10px] font-normal">状态</th>
+                  <th className="px-5 py-3.5 text-mono-cosmic text-bone/35 text-[10px] font-normal hidden lg:table-cell">管理员</th>
+                  <th className="px-5 py-3.5 text-mono-cosmic text-bone/35 text-[10px] font-normal hidden lg:table-cell">注册时间</th>
+                  <th className="px-5 py-3.5 text-mono-cosmic text-bone/35 text-[10px] font-normal">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.users.map((u, i) => (
+                  <motion.tr
+                    key={u.id}
+                    initial={reduce ? false : { opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ duration: 0.4, delay: i * 0.03 }}
+                    className="border-b border-white/[0.04] last:border-none hover:bg-white/[0.02] transition-colors duration-300"
+                  >
+                    <td className="px-5 py-3.5">
+                      <div className="text-[13px] text-bone/85 font-light tracking-wide">{u.email}</div>
+                    </td>
+                    <td className="px-5 py-3.5 hidden md:table-cell">
+                      <div className="text-[13px] text-bone/55 font-light">{u.nickname || "—"}</div>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <StatusBadge status={u.status} />
+                    </td>
+                    <td className="px-5 py-3.5 hidden lg:table-cell">
+                      {u.is_staff ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono uppercase tracking-[0.16em] bg-starlight/10 text-starlight/80 border border-starlight/20">
+                          <Shield size={10} weight="light" /> admin
+                        </span>
+                      ) : (
+                        <span className="text-bone/25">—</span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3.5 hidden lg:table-cell">
+                      <span className="text-[12px] text-bone/40 font-mono">
+                        {u.created_at ? new Date(u.created_at).toLocaleDateString("zh-CN") : "—"}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <button
+                        onClick={() => setEditingUser(u)}
+                        className="inline-flex items-center gap-1 text-[12px] text-bone/50 hover:text-starlight transition-colors duration-500"
+                      >
+                        <PencilSimpleLine size={12} weight="light" />
+                        <span>编辑</span>
+                      </button>
+                    </td>
+                  </motion.tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {users.hasMore && (
+            <div className="px-5 py-4 border-t border-white/[0.04] flex items-center justify-center">
+              <button
+                onClick={() => onLoad((users.page ?? 1) + 1, search)}
+                className="text-[12px] text-bone/50 hover:text-bone transition-colors duration-500"
+              >
+                加载更多
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <AnimatePresence>
+        {editingUser && (
+          <EditUserModal
+            user={editingUser}
+            onClose={() => setEditingUser(null)}
+            onSave={handleUpdate}
+            saving={saving}
+          />
+        )}
+      </AnimatePresence>
+    </motion.div>
+  )
+}
+
+function OAuthTab({
+  apps,
+  onRefresh,
+}: {
+  apps: AdminOAuthApp[]
+  onRefresh: () => void
+}) {
+  const reduce = useReducedMotion()
+
+  const activeApps = apps.filter((a) => a.isActive)
+  const inactiveApps = apps.filter((a) => !a.isActive)
+
+  return (
+    <motion.div
+      key="oauth"
+      initial={reduce ? false : { opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+    >
+      <div className="flex items-center justify-between mb-10">
+        <div>
+          <div className="flex items-center gap-3 mb-3">
+            <span className="w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)]" />
+            <span className="text-mono-cosmic text-bone/45">OAuth 应用管理</span>
+          </div>
+          <h1 className="text-display text-[clamp(2rem,4vw,3rem)] leading-[1.08] tracking-[-0.03em] text-bone mb-3">
+            星图仪登记簿。
+          </h1>
+          <p className="text-bone/55 text-[14.5px] leading-[1.85] font-light max-w-[48ch]">
+            管理所有通过 StarlightMail OAuth2 登录的第三方应用。包括 new-api 在内的每一只星图仪，都在此登记。
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-mono-cosmic text-bone/35">{apps.length} 只已登记</span>
+          <button
+            onClick={onRefresh}
+            className="inline-flex items-center gap-2 h-9 px-4 rounded-full border border-white/[0.08] bg-white/[0.02] text-bone/55 hover:text-bone hover:border-white/[0.16] transition-all duration-500 text-[12px]"
+          >
+            <ArrowsClockwise size={13} weight="light" />
+          </button>
+          <Link
+            href="/oauth/new"
+            className="group relative inline-flex items-center gap-2 h-9 px-5 rounded-full text-[12px] font-medium tracking-wide overflow-hidden transition-all duration-500 bg-starlight text-void"
+          >
+            <Key size={13} weight="light" className="relative z-10" />
+            <span className="relative z-10">锻造新星图仪</span>
+          </Link>
+        </div>
+      </div>
+
+      {apps.length === 0 ? (
+        <div className="glass rounded-2xl p-10 text-center card-noise relative overflow-hidden">
+          <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full pointer-events-none opacity-50"
+            style={{ background: "radial-gradient(circle, rgba(184,168,217,0.12) 0%, transparent 60%)" }}
+          />
+          <div className="relative">
+            <Key size={32} weight="light" className="text-bone/20 mx-auto mb-5" />
+            <div className="text-display italic font-light text-bone/50 text-lg mb-3">还没有星图仪</div>
+            <p className="text-bone/40 text-[13px] font-light max-w-[36ch] mx-auto mb-6">
+              要让 new-api 或其他应用通过 StarlightMail 登录，请先锻造一只星图仪。
+            </p>
+            <Link
+              href="/oauth/new"
+              className="group relative inline-flex items-center gap-2 h-10 px-6 rounded-full text-[12.5px] font-medium tracking-wide overflow-hidden transition-all duration-500 bg-starlight text-void"
+            >
+              <Key size={14} weight="light" className="relative z-10" />
+              <span className="relative z-10">锻造第一只</span>
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <>
+          <SectionEyebrow label="运行中" />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5 mb-8">
+            {activeApps.map((app, i) => (
+              <OAuthManagementCard key={app.id} app={app} index={i} />
+            ))}
+          </div>
+
+          {inactiveApps.length > 0 && (
+            <>
+              <SectionEyebrow label="已停用" />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5">
+                {inactiveApps.map((app, i) => (
+                  <OAuthManagementCard key={app.id} app={app} index={i} />
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      <div className="editorial-divider my-12" />
+
+      <NewApiSetupGuide />
+    </motion.div>
+  )
+}
+
+function MetricsTab({
+  metrics,
+  onRefresh,
+}: {
+  metrics: SystemMetrics | null
+  onRefresh: () => void
+}) {
+  const reduce = useReducedMotion()
+
+  if (!metrics) {
+    return (
+      <div className="flex items-center justify-center py-20">
+        <ArrowsClockwise size={18} weight="light" className="text-starlight animate-spin" />
+      </div>
+    )
+  }
+
+  return (
+    <motion.div
+      key="metrics"
+      initial={reduce ? false : { opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+    >
+      <div className="flex items-center justify-between mb-10">
+        <div>
+          <div className="flex items-center gap-3 mb-3">
+            <span className="w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)]" />
+            <span className="text-mono-cosmic text-bone/45">系统指标</span>
+          </div>
+          <h1 className="text-display text-[clamp(2rem,4vw,3rem)] leading-[1.08] tracking-[-0.03em] text-bone mb-3">
+            天象观测。
+          </h1>
+        </div>
+        <button
+          onClick={onRefresh}
+          className="inline-flex items-center gap-2 h-9 px-4 rounded-full border border-white/[0.08] bg-white/[0.02] text-bone/55 hover:text-bone hover:border-white/[0.16] transition-all duration-500 text-[12px]"
+        >
+          <ArrowsClockwise size={13} weight="light" />
+          <span>刷新</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-5 mb-12">
+        <StatCard label="待激活" value={metrics.usersByStatus.pending} />
+        <StatCard label="已激活" value={metrics.usersByStatus.active} />
+        <StatCard label="已禁用" value={metrics.usersByStatus.disabled} />
+      </div>
+
+      <SectionEyebrow label="每日新增用户" />
+      <div className="glass rounded-2xl p-6 mb-10 card-noise relative overflow-hidden">
+        <MiniBarChart data={metrics.usersByDay} />
+      </div>
+
+      <SectionEyebrow label="每日新增 OAuth 应用" />
+      <div className="glass rounded-2xl p-6 mb-10 card-noise relative overflow-hidden">
+        <MiniBarChart data={metrics.oauthAppsByDay} />
+      </div>
+
+      <SectionEyebrow label="实时" />
+      <div className="glass rounded-2xl p-6 card-noise relative overflow-hidden">
+        <div className="flex items-center gap-4">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)] animate-pulse" />
+          <span className="text-[14px] text-bone/80 font-light">{metrics.activeSessionsCount} 个活跃会话</span>
+        </div>
+      </div>
+    </motion.div>
+  )
+}
+
+function SectionEyebrow({ label }: { label: string }) {
+  return (
+    <div className="flex items-center gap-3 mb-6 mt-8 first:mt-0">
+      <span className="w-8 h-px bg-starlight/60" />
+      <span className="text-mono-cosmic text-bone/45">{label}</span>
+    </div>
+  )
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const config: Record<string, { text: string; cls: string }> = {
+    active: { text: "已激活", cls: "text-emerald-400/80 border-emerald-400/20 bg-emerald-400/5" },
+    pending: { text: "待激活", cls: "text-aurora/80 border-aurora/20 bg-aurora/5" },
+    disabled: { text: "已禁用", cls: "text-starlight-soft/80 border-starlight-soft/20 bg-starlight-soft/5" },
+  }
+  const c = config[status] ?? { text: status, cls: "text-bone/50 border-white/[0.06] bg-white/[0.02]" }
+  return (
+    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10.5px] font-mono uppercase tracking-[0.14em] border ${c.cls}`}>
+      {c.text}
+    </span>
+  )
+}
+
+function StatCard({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="glass rounded-2xl p-5 md:p-6 card-noise">
+      <div className="text-mono-cosmic text-bone/40 mb-3">{label}</div>
+      <div className="text-display text-[clamp(1.5rem,2.5vw,2rem)] text-bone leading-none">{value}</div>
+    </div>
+  )
+}
+
+function OAuthManagementCard({ app, index }: { app: AdminOAuthApp; index: number }) {
+  const reduce = useReducedMotion()
+  return (
+    <motion.div
+      initial={reduce ? false : { opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.6, delay: index * 0.05, ease: [0.16, 1, 0.3, 1] }}
+      className="group relative glass rounded-2xl p-6 md:p-7 overflow-hidden card-noise hover:border-starlight/30 transition-colors duration-700"
+    >
+      <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-1000 pointer-events-none"
+        style={{ background: "radial-gradient(circle, rgba(212,182,140,0.14) 0%, transparent 60%)" }}
+      />
+      <div className="relative">
+        <div className="flex items-start justify-between mb-4">
+          <div className="flex items-center gap-3">
+            <span className="w-10 h-10 rounded-full border border-white/[0.08] bg-white/[0.02] flex items-center justify-center text-starlight">
+              <Key size={16} weight="light" />
+            </span>
+            <div>
+              <h3 className="text-display text-[18px] text-bone leading-tight">{app.name}</h3>
+              <span className="text-[11.5px] text-bone/40 font-light">{app.ownerEmail}</span>
+            </div>
+          </div>
+          <span className={`inline-flex items-center gap-1.5 text-[11px] tracking-[0.18em] uppercase ${app.isActive ? "text-starlight/80" : "text-bone/35"}`}>
+            {app.isActive ? <CheckCircle size={11} weight="fill" className="text-starlight" /> : <Circle size={11} weight="light" className="text-bone/35" />}
+            {app.isActive ? "运行中" : "已停用"}
+          </span>
+        </div>
+
+        {app.description && (
+          <p className="text-bone/50 text-[12.5px] leading-[1.7] font-light mb-4 line-clamp-2">{app.description}</p>
+        )}
+
+        <div className="flex flex-wrap gap-1.5 mb-4">
+          {app.scopes.slice(0, 4).map((s) => (
+            <span key={s} className="text-[10px] font-mono uppercase tracking-[0.16em] px-1.5 py-0.5 rounded border border-white/[0.06] bg-white/[0.02] text-bone/50">
+              {SCOPE_LABELS[s]?.name.split(" · ")[0] ?? s}
+            </span>
+          ))}
+          {app.scopes.length > 4 && <span className="text-[10px] font-mono text-bone/30">+{app.scopes.length - 4}</span>}
+        </div>
+
+        <div className="pt-4 border-t border-white/[0.04] flex items-center justify-between">
+          <div className="text-mono-cosmic text-bone/25 text-[10.5px]">
+            <span>Client ID</span>
+            <span className="ml-2 text-bone/40">{app.clientId.slice(0, 12)}…</span>
+          </div>
+          <div className="text-mono-cosmic text-bone/25 text-[10.5px]">
+            {app.createdAt ? new Date(app.createdAt).toLocaleDateString("zh-CN") : "—"}
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  )
+}
+
+function EditUserModal({
+  user,
+  onClose,
+  onSave,
+  saving,
+}: {
+  user: AdminUser
+  onClose: () => void
+  onSave: (id: number, payload: Partial<AdminUser>) => void
+  saving: boolean
+}) {
+  const [status, setStatus] = useState(user.status)
+  const [isStaff, setIsStaff] = useState(user.is_staff)
+  const [isActive, setIsActive] = useState(user.is_active)
+
+  return (
+    <>
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={onClose}
+        className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
+      />
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 20 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96, y: 20 }}
+        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+        className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      >
+        <div className="glass-strong rounded-2xl p-8 max-w-md w-full card-noise relative overflow-hidden">
+          <div className="absolute -top-20 -right-20 w-72 h-72 rounded-full pointer-events-none opacity-60"
+            style={{ background: "radial-gradient(circle, rgba(212,182,140,0.15) 0%, transparent 60%)" }}
+          />
+          <div className="relative">
+            <h2 className="text-display text-xl text-bone mb-6">编辑用户</h2>
+            <div className="text-[13px] text-bone/70 font-light mb-6">{user.email}</div>
+
+            <div className="space-y-5">
+              <div>
+                <label className="text-mono-cosmic text-bone/40 mb-2 block">状态</label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as AdminUser["status"])}
+                  className="w-full h-10 px-3 rounded-xl border border-white/[0.08] bg-white/[0.02] text-bone text-[13px] focus:outline-none focus:border-starlight/40 transition-colors duration-500 appearance-none"
+                >
+                  <option value="active">已激活</option>
+                  <option value="pending">待激活</option>
+                  <option value="disabled">已禁用</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] text-bone/70">管理员权限</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isStaff}
+                  onClick={() => setIsStaff(!isStaff)}
+                  className={`relative w-10 h-6 rounded-full transition-colors duration-500 ${isStaff ? "bg-starlight" : "bg-white/[0.1]"}`}
+                >
+                  <span
+                    className={`absolute top-0.5 w-5 h-5 rounded-full bg-bone transition-transform duration-500 ${isStaff ? "translate-x-[18px]" : "translate-x-0.5"}`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] text-bone/70">账号启用</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isActive}
+                  onClick={() => setIsActive(!isActive)}
+                  className={`relative w-10 h-6 rounded-full transition-colors duration-500 ${isActive ? "bg-starlight" : "bg-white/[0.1]"}`}
+                >
+                  <span
+                    className={`absolute top-0.5 w-5 h-5 rounded-full bg-bone transition-transform duration-500 ${isActive ? "translate-x-[18px]" : "translate-x-0.5"}`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 mt-8 pt-6 border-t border-white/[0.06]">
+              <button
+                onClick={() => onSave(user.id, { status, is_staff: isStaff, is_active: isActive })}
+                disabled={saving}
+                className="inline-flex items-center gap-2 h-10 px-6 rounded-full bg-bone text-void text-[12.5px] font-medium tracking-wide hover:bg-starlight transition-colors duration-500 disabled:opacity-40"
+              >
+                {saving && <ArrowsClockwise size={13} weight="light" className="animate-spin" />}
+                <span>{saving ? "保存中…" : "保存"}</span>
+              </button>
+              <button onClick={onClose} className="text-[12.5px] text-bone/45 hover:text-bone transition-colors duration-500">
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      </motion.div>
+    </>
+  )
+}
+
+function MiniBarChart({ data }: { data: { date: string; count: number }[] }) {
+  if (!data || data.length === 0) {
+    return <div className="text-bone/40 text-[12.5px] font-light py-8 text-center">暂无数据</div>
+  }
+  const max = Math.max(...data.map((d) => d.count), 1)
+  return (
+    <div className="flex items-end gap-1 h-[120px]">
+      {data.map((d, i) => {
+        const pct = (d.count / max) * 100
+        return (
+          <div key={d.date} className="flex-1 flex flex-col items-center gap-1">
+            <div
+              className="w-full rounded-t transition-all duration-500"
+              style={{
+                height: `${Math.max(pct, 2)}%`,
+                background: `linear-gradient(180deg, rgba(212,182,140,0.6) 0%, rgba(212,182,140,0.15) 100%)`,
+              }}
+              title={`${d.date}: ${d.count}`}
+            />
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function NewApiSetupGuide() {
+  const [expanded, setExpanded] = useState(false)
+  const oauthBase = typeof window !== "undefined"
+    ? (process.env.NEXT_PUBLIC_OAUTH_BASE_URL?.replace(/\/$/, "") ?? "http://localhost:8000/oauth")
+    : "http://localhost:8000/oauth"
+  const apiBase = typeof window !== "undefined"
+    ? (process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? "http://localhost:8000/api/v1")
+    : "http://localhost:8000/api/v1"
+
+  return (
+    <div className="glass rounded-2xl overflow-hidden card-noise">
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="w-full p-6 md:p-8 text-left flex items-center justify-between group hover:bg-white/[0.02] transition-colors duration-500"
+      >
+        <div className="flex items-center gap-4">
+          <span className="w-10 h-10 rounded-full border border-starlight/20 bg-starlight/5 flex items-center justify-center text-starlight">
+            <Envelope size={16} weight="light" />
+          </span>
+          <div>
+            <h3 className="text-display text-[18px] text-bone">让 new-api 接入 StarlightMail 登录</h3>
+            <p className="text-bone/45 text-[12.5px] font-light mt-1">配置 new-api 使用 StarlightMail 作为自定义 OAuth 提供者</p>
+          </div>
+        </div>
+        <CaretDown
+          size={16}
+          weight="light"
+          className={`text-bone/40 transition-transform duration-500 ${expanded ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      <AnimatePresence>
+        {expanded && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+            className="overflow-hidden"
+          >
+            <div className="px-6 md:px-8 pb-8 space-y-6">
+              <div className="editorial-divider" />
+
+              <div className="space-y-4">
+                <h4 className="text-[13px] text-bone/70 font-medium tracking-wide">步骤一：在 StarlightMail 创建 OAuth 应用</h4>
+                <p className="text-bone/55 text-[13px] font-light leading-[1.8]">
+                  前往 <Link href="/oauth/new" className="text-starlight hover:text-bone transition-colors duration-500">锻造星图仪</Link>，
+                  创建一个新的 OAuth 应用。名称填 <code className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[12px] font-mono text-bone/70">new-api</code>，
+                  Redirect URI 填写 new-api 的回调地址。
+                </p>
+              </div>
+
+              <div className="space-y-4">
+                <h4 className="text-[13px] text-bone/70 font-medium tracking-wide">步骤二：在 new-api 配置自定义 OAuth</h4>
+                <p className="text-bone/55 text-[13px] font-light leading-[1.8]">
+                  在 new-api 后台管理页面的 <strong>系统设置 → 自定义 OAuth</strong> 中，添加一个新提供者：
+                </p>
+                <div className="glass rounded-xl p-5 space-y-3 text-[12.5px] font-mono border border-white/[0.06]">
+                  <ConfigRow label="Name" value="StarlightMail" />
+                  <ConfigRow label="Slug" value="starlightmail" />
+                  <ConfigRow label="Client ID" value="（来自步骤一创建的应用）" />
+                  <ConfigRow label="Client Secret" value="（来自步骤一创建的应用）" />
+                  <ConfigRow label="Authorization Endpoint" value={`${oauthBase}/authorize`} />
+                  <ConfigRow label="Token Endpoint" value={`${oauthBase}/token`} />
+                  <ConfigRow label="User Info Endpoint" value={`${oauthBase}/userinfo`} />
+                  <ConfigRow label="Scopes" value="profile email" />
+                  <ConfigRow label="User ID Field" value="sub" />
+                  <ConfigRow label="Username Field" value="name" />
+                  <ConfigRow label="Display Name Field" value="name" />
+                  <ConfigRow label="Email Field" value="email" />
+                  <ConfigRow label="Auth Style" value="1 (params)" />
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <h4 className="text-[13px] text-bone/70 font-medium tracking-wide">步骤三：验证</h4>
+                <p className="text-bone/55 text-[13px] font-light leading-[1.8]">
+                  new-api 登录页面将出现 <strong>StarlightMail</strong> 登录按钮，点击后跳转到 StarlightMail 进行授权，
+                  授权成功后自动返回 new-api 完成登录。
+                </p>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+function ConfigRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline gap-4 border-b border-white/[0.04] pb-2 last:border-none">
+      <span className="text-bone/40 w-[180px] flex-shrink-0 text-[11px]">{label}</span>
+      <span className="text-bone/70 text-[12px] break-all">{value}</span>
+    </div>
+  )
+}

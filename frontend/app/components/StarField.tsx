@@ -23,6 +23,8 @@ export function StarField({ density = 120 }: { density?: number }) {
     const ctx = canvas.getContext("2d")
     if (!ctx) return
 
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+
     let dpr = Math.min(window.devicePixelRatio || 1, 2)
     let width = 0
     let height = 0
@@ -58,6 +60,20 @@ export function StarField({ density = 120 }: { density?: number }) {
       seedStars()
     }
     window.addEventListener("resize", handleResize)
+
+    if (prefersReducedMotion) {
+      ctx.clearRect(0, 0, width, height)
+      for (const s of starsRef.current) {
+        const alpha = s.baseAlpha * 0.6
+        ctx.beginPath()
+        ctx.arc(s.x * width, s.y * height, s.size, 0, Math.PI * 2)
+        ctx.fillStyle = `rgba(240, 237, 229, ${alpha})`
+        ctx.fill()
+      }
+      return () => {
+        window.removeEventListener("resize", handleResize)
+      }
+    }
 
     const start = performance.now()
     const render = (t: number) => {

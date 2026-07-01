@@ -1,0 +1,139 @@
+/**
+ * Admin API 封装。
+ *
+ * 所有管理员端点使用 authType:"admin"，
+ * 从 localStorage 读取 slm_admin_token 而非邮箱用户的 slm_token。
+ *
+ * 端点（来自 backend/apps/admin/）：
+ *  - POST  /api/v1/admin/login              → AdminLoginResponse
+ *  - POST  /api/v1/admin/logout              → { ok: boolean }
+ *  - GET   /api/v1/admin/me                  → AdminMeResponse
+ *  - GET   /api/v1/admin/dashboard           → DashboardStats
+ *  - GET   /api/v1/admin/users?page&pageSize&search&status
+ *                                                    → PaginatedUsers
+ *  - GET   /api/v1/admin/users/<id>          → { data: AdminUser }
+ *  - PUT   /api/v1/admin/users/<id>          → { data: AdminUser }
+ *  - GET   /api/v1/admin/oauth-apps          → { data: AdminOAuthApp[] }
+ *  - GET   /api/v1/admin/stats               → SystemMetrics
+ */
+
+import { request } from "./api"
+
+// ---------------------------------------------------------------------------
+// 类型
+// ---------------------------------------------------------------------------
+
+export interface AdminUser {
+  id: number
+  email: string
+  nickname: string
+  status: "pending" | "active" | "disabled"
+  is_staff: boolean
+  is_active: boolean
+  created_at: string | null
+  last_login_at: string | null
+}
+
+export interface AdminOAuthApp {
+  id: string
+  name: string
+  description: string
+  clientId: string
+  scopes: string[]
+  redirectUri: string
+  ownerEmail: string
+  createdAt: string
+  lastUsedAt: string | null
+  isActive: boolean
+}
+
+export interface DashboardStats {
+  totalUsers: number
+  activeUsers: number
+  pendingUsers: number
+  disabledUsers: number
+  totalOAuthApps: number
+  activeSessions: number
+  totalAdminSessions?: number
+}
+
+export interface SystemMetrics {
+  usersByStatus: { pending: number; active: number; disabled: number }
+  usersByDay: { date: string; count: number }[]
+  oauthAppsByDay: { date: string; count: number }[]
+  activeSessionsCount: number
+  activeAdminSessionsCount?: number
+}
+
+export interface PaginatedUsers {
+  users: AdminUser[]
+  total: number
+  page: number
+  pageSize: number
+  hasMore: boolean
+}
+
+export interface AdminLoginResponse {
+  access_token: string
+  token_type: string
+  expires_in: number
+  username: string
+  nickname: string
+}
+
+export interface AdminMeResponse {
+  username: string
+  nickname: string
+  is_active: boolean
+  last_login_at: string | null
+  account_type: "admin"
+}
+
+// ---------------------------------------------------------------------------
+// API
+// ---------------------------------------------------------------------------
+
+export const adminApi = {
+  login(payload: { username: string; password: string }) {
+    return request<AdminLoginResponse>("/admin/login", {
+      method: "POST",
+      body: payload,
+      withAuth: false,
+    })
+  },
+
+  logout() {
+    return request<{ ok: boolean }>("/admin/logout", {
+      method: "POST",
+      authType: "admin",
+    })
+  },
+
+  me() {
+    return request<AdminMeResponse>("/admin/me", { authType: "admin" })
+  },
+
+  getDashboard() {
+    return request<DashboardStats>("/admin/dashboard", { authType: "admin" })
+  },
+
+  listUsers(opts?: { page?: number; pageSize?: number; search?: string; status?: string }) {
+    return request<PaginatedUsers>("/admin/users", { query: opts as any, authType: "admin" })
+  },
+
+  getUser(id: number) {
+    return request<{ data: AdminUser }>(`/admin/users/${id}`, { authType: "admin" })
+  },
+
+  updateUser(id: number, payload: Partial<Pick<AdminUser, "status" | "is_staff" | "is_active" | "nickname">>) {
+    return request<{ data: AdminUser }>(`/admin/users/${id}`, { method: "PUT", body: payload, authType: "admin" })
+  },
+
+  listOAuthApps() {
+    return request<{ data: AdminOAuthApp[] }>("/admin/oauth-apps", { authType: "admin" })
+  },
+
+  getSystemMetrics() {
+    return request<SystemMetrics>("/admin/stats", { authType: "admin" })
+  },
+}

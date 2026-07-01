@@ -228,7 +228,7 @@ function SidebarPanel({
                 <li key={String(f.id)}>
                   <button
                     onClick={() => onFolder(f.id)}
-                    className={`group relative w-full flex items-center gap-3 h-10 md:h-9 px-3 rounded-lg text-[13px] transition-all duration-500 ${
+                    className={`group relative w-full flex items-center gap-3 h-10 md:h-9 px-3 rounded-lg text-[13px] transition-all duration-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-starlight/50 focus-visible:ring-offset-1 focus-visible:ring-offset-void ${
                       isActive
                         ? "bg-white/[0.05] text-bone border border-white/[0.08]"
                         : "text-bone/60 hover:text-bone hover:bg-white/[0.03] border border-transparent"

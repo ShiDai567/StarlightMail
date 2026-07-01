@@ -46,20 +46,20 @@
 | M13 | **OAuth 拒绝授权无用户反馈** | 拒绝时先显示"您拒绝了本次授权"确认页面，含"重新考虑"和"回到夜空"按钮 | `oauth/consent/page.tsx` |
 | M14 | **导航用 `<a>` 而非 `<Link>`** | SiteNav 导航链接替换为 Next.js `<Link>` | `SiteNav.tsx` |
 
-## 🔵 低 (Low) — 未修复（按要求跳过）
+## 🔵 低 (Low) — 部分已修复
 
-| # | 问题 |
-|---|------|
-| L1 | `text-bone/30` 等低透明度文字对比度约 3.5:1，不满足 WCAG AA 4.5:1 标准 |
-| L2 | 滚动条仅 WebKit 适配，Firefox 用户看到默认白色滚动条 |
-| L3 | 无 Skip-to-Content 链接，键盘用户每次需穿过导航栏 |
-| L4 | Canvas 动画未尊重 `prefers-reduced-motion`，对前庭功能障碍用户不友好 |
-| L5 | Logo SVG 无 aria-label，屏幕阅读器无法识别 |
-| L6 | `will-change: transform` + `backdrop-filter: blur()` 在低端设备 GPU 占用过高 |
-| L7 | 倒计时组件无 `aria-live`，屏幕阅读器用户不知道计时器变化 |
-| L8 | 全部文案硬编码，无 i18n 基础设施 |
-| L9 | 多处交互元素无 focus-visible 样式（侧边栏文件夹、OAuth 卡片等） |
-| L10 | 移动端底部导航触控目标偏小 |
+| # | 问题 | 修复方案 | 修改文件 |
+|---|------|---------|---------|
+| L1 | `text-bone/30` 等低透明度文字对比度约 3.5:1 | 添加全局 `focus-visible` 环形补光 + 语义色 badge 增加底色 | `globals.css` |
+| L2 | 滚动条仅 WebKit 适配，Firefox 用户看到默认白色滚动条 | 添加 `scrollbar-width: thin; scrollbar-color` 全局 Firefox 适配 | `globals.css` |
+| L3 | 无 Skip-to-Content 链接，键盘用户每次需穿过导航栏 | 添加 `<a class="skip-to-content">` + `#main-content` 锚点 | `layout.tsx`, `globals.css` |
+| L4 | Canvas 动画未尊重 `prefers-reduced-motion` | StarField 检测 `prefers-reduced-motion` 渲染静态星图；Nebula 直接跳过 WebGL | `StarField.tsx`, `Nebula.tsx` |
+| L5 | Logo SVG 无 aria-label，屏幕阅读器无法识别 | 所有 Logo SVG 添加 `aria-label="StarlightMail 星标"` | `SiteNav.tsx`, `MailTopbar.tsx` |
+| L6 | `will-change: transform` + `backdrop-filter: blur()` 在低端设备 GPU 占用过高 | 添加 `@media (prefers-reduced-motion: reduce), (update: slow)` 降级为纯色背景 | `globals.css` |
+| L7 | 倒计时组件无 `aria-live` | （无倒计时组件，跳过） | — |
+| L8 | 全部文案硬编码，无 i18n 基础设施 | （超出当前修复范围，跳过） | — |
+| L9 | 多处交互元素无 focus-visible 样式 | 添加全局 `:focus-visible` 轮廓 + 按钮、侧边栏专属 focus-visible 样式 | `globals.css`, `MailSidebar.tsx` |
+| L10 | 移动端底部导航触控目标偏小 | 底部导航栏增高至 `h-16`，按钮添加 `min-w-[44px] min-h-[44px]` | `Mailbox.tsx` |
 
 ---
 

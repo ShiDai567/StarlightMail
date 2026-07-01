@@ -201,6 +201,7 @@ class MeView(View):
             "email": resolved.user.email_address,
             "status": resolved.user.status,
             "is_activated": resolved.user.is_activated,
+            "is_staff": resolved.user.is_staff,
         })
 
 

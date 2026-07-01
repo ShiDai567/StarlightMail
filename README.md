@@ -164,9 +164,9 @@ pip install -r requirements.txt
 cp .env.example .env
 # 编辑 .env 配置数据库连接、密钥等
 
-# 数据库迁移 & 创建超管
+# 数据库迁移 & 初始化管理员账号
 python manage.py migrate
-python manage.py createsuperuser
+python manage.py init_admin_users
 
 # 启动开发服务器
 python manage.py runserver 0.0.0.0:8000
@@ -331,6 +331,7 @@ curl -H "Authorization: Bearer <ACCESS_TOKEN>" \
 | redis.* | Redis 连接配置 |
 | oauth2.* | Token 过期时间配置 |
 | mail_domains.* | 邮件服务器域名配置 |
+| admin_users.* | 管理员账号初始化配置（独立于邮箱用户体系） |
 
 ---
 

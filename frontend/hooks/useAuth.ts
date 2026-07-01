@@ -1,13 +1,15 @@
 "use client"
 
 /**
- * 认证 Hook — 适配 StarlightMail 新登录流程。
+ * 认证 Hook — 适配 StarlightMail 邮箱用户登录流程。
  *
  * 登录返回 status:
  *   - "active"  → 颁发 access_token，跳 /mail
  *   - "pending" → 返回 activation_token，跳 /auth/set-password
  *
  * access_token 持久化到 localStorage（slm_token），刷新页面后自动恢复。
+ *
+ * 注：管理员认证已独立至 useAdminAuth，不再通过邮箱用户的 is_staff 判断。
  */
 
 import { useCallback, useEffect, useState } from "react"
@@ -95,12 +97,10 @@ export function useAuth() {
   const login = useCallback(async (email: string, password: string) => {
     const res = await authApi.login({ email, password })
     if (res.status === "pending") {
-      // pending：把 activation_token 存到 sessionStorage（页面刷新即失活，符合预期）
       window.sessionStorage.setItem("slm_activation_token", res.activation_token)
       window.sessionStorage.setItem("slm_pending_email", res.email)
       return res
     }
-    // active
     const exp = Date.now() + res.expires_in * 1000
     setToken(res.access_token)
     window.localStorage.setItem(EMAIL_KEY, res.email)
@@ -129,7 +129,6 @@ export function useAuth() {
       window.localStorage.setItem(EMAIL_KEY, res.email)
       window.localStorage.setItem(EXP_KEY, String(exp))
       window.localStorage.setItem(STATUS_KEY, "active")
-      // 清掉 pending 临时态
       window.sessionStorage.removeItem("slm_activation_token")
       window.sessionStorage.removeItem("slm_pending_email")
       setState({
@@ -169,5 +168,4 @@ export function useAuth() {
   }
 }
 
-// 让 ApiError 可以从这里直接导出（调用方少一次 import）
 export { ApiError }

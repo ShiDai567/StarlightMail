@@ -45,7 +45,12 @@ export default function RootLayout({
       className={`dark ${cormorant.variable} ${manrope.variable} ${jetbrainsMono.variable}`}
     >
       <body>
-        <ErrorBoundary>{children}</ErrorBoundary>
+        <a href="#main-content" className="skip-to-content">
+          跳到主要内容
+        </a>
+        <div id="main-content">
+          <ErrorBoundary>{children}</ErrorBoundary>
+        </div>
       </body>
     </html>
   )

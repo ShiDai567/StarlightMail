@@ -18,6 +18,7 @@ django.setup()
 from django.contrib.auth.hashers import make_password  # noqa: E402
 
 from apps.accounts.models import ActivationToken, User, UserSession  # noqa: E402
+from apps.admin.models import AdminUser, AdminSession  # noqa: E402
 from apps.mail.models import (  # noqa: E402
     Attachment,
     Email,
@@ -333,3 +334,56 @@ def refresh_token(oauth2_app, test_user):
         scope="profile email",
         expires_at=timezone.now() + datetime.timedelta(days=7),
     )
+
+
+# ---------------------------------------------------------------------------
+# 管理员账号 fixtures（独立于邮箱用户体系）
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def admin_user():
+    admin = AdminUser.objects.create(
+        username="test_admin",
+        nickname="测试管理员",
+        is_active=True,
+    )
+    admin.set_password("admin_test_password")
+    admin.save()
+    return admin
+
+
+@pytest.fixture
+def disabled_admin_user():
+    admin = AdminUser.objects.create(
+        username="disabled_admin",
+        nickname="已禁用管理员",
+        is_active=False,
+    )
+    admin.set_password("disabled_admin_password")
+    admin.save()
+    return admin
+
+
+@pytest.fixture
+def admin_session(admin_user):
+    return AdminSession.objects.create(
+        admin_user=admin_user,
+        username=admin_user.username,
+        expires_at=timezone.now() + datetime.timedelta(hours=24),
+        ip_address="127.0.0.1",
+    )
+
+
+@pytest.fixture
+def expired_admin_session(admin_user):
+    return AdminSession.objects.create(
+        admin_user=admin_user,
+        username=admin_user.username,
+        expires_at=timezone.now() - datetime.timedelta(hours=1),
+        ip_address="127.0.0.1",
+    )
+
+
+@pytest.fixture
+def admin_auth_headers(admin_session):
+    return {"HTTP_AUTHORIZATION": f"Bearer {admin_session.id}"}

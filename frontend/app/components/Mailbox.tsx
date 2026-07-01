@@ -338,7 +338,7 @@ export function Mailbox() {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <div className="md:hidden flex-shrink-0 h-14 bg-void/60 backdrop-blur-xl border-t border-white/[0.06] flex items-center justify-around px-2">
+      <div className="md:hidden flex-shrink-0 h-16 bg-void/60 backdrop-blur-xl border-t border-white/[0.06] flex items-center justify-around px-2">
         <MobileNavButton
           active={mobileView === "list"}
           onClick={() => setMobileView("list")}
@@ -403,7 +403,7 @@ function MobileNavButton({
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`flex flex-col items-center justify-center gap-0.5 w-16 h-full transition-colors duration-300 ${
+      className={`flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] w-16 h-full transition-colors duration-300 ${
         active ? "text-starlight" : "text-bone/50"
       } ${disabled ? "opacity-30 cursor-not-allowed" : ""}`}
     >

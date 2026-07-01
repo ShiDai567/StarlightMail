@@ -16,6 +16,8 @@ urlpatterns = [
     path("api/v1/oauth/", include((user_app_patterns, "oauth"))),
     path("api/v1/mail/", include("apps.mail.urls")),
     path("api/v1/", include("apps.accounts.urls")),
+    # 后台管理 API（独立 app）
+    path("api/v1/admin/", include("apps.admin.urls")),
 ]
 
 if settings.DEBUG:

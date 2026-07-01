@@ -105,6 +105,12 @@ class User(models.Model):
         help_text="软启用开关，禁用后任何 token 校验均失败",
     )
 
+    is_staff = models.BooleanField(
+        default=False,
+        verbose_name="管理员",
+        help_text="是否为后台管理员",
+    )
+
     nickname = models.CharField(
         max_length=64,
         blank=True,
