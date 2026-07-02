@@ -1,16 +1,22 @@
 "use client"
 
+/**
+ * OAuth 凭证台 - 用户已授权应用管理
+ *
+ * 展示用户授权过的第三方应用列表，支持撤销授权。
+ */
+
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { motion } from "motion/react"
-import { Shield, SignOut } from "@phosphor-icons/react"
+import { Shield, SignOut, ArrowRight } from "@phosphor-icons/react"
 import { Nebula } from "./Nebula"
 import { StarField } from "./StarField"
 import { Button } from "./Button"
 import { OAuthScopeList } from "./OAuthScopeList"
 import { useAuth } from "@/hooks/useAuth"
 import { ApiError } from "@/lib/api"
-import { oauthApi, type AuthorizedApp } from "@/lib/oauthApi"
+import { oauthApi, type AuthorizedApp, SCOPE_LABELS, SCOPE_GROUPS } from "@/lib/oauthApi"
 
 export function OAuthDashboard() {
   const { isAuthenticated, hydrated, email, logout } = useAuth()
@@ -24,6 +30,7 @@ export function OAuthDashboard() {
       setLoading(false)
       return
     }
+
     let cancelled = false
     ;(async () => {
       setLoading(true)
@@ -33,16 +40,16 @@ export function OAuthDashboard() {
         if (cancelled) return
         setAuthorized(res.data ?? [])
       } catch (e) {
-        if (cancelled) return
-        const msg = e instanceof ApiError ? e.message : "无法加载数据"
-        setError(msg)
+        if (!cancelled) {
+          const msg = e instanceof ApiError ? e.message : "无法加载数据"
+          setError(msg)
+        }
       } finally {
         if (!cancelled) setLoading(false)
       }
     })()
-    return () => {
-      cancelled = true
-    }
+
+    return () => { cancelled = true }
   }, [hydrated, isAuthenticated])
 
   return (
@@ -59,18 +66,20 @@ export function OAuthDashboard() {
           ) : loading ? (
             <LoadingState />
           ) : error ? (
-            <ErrorState message={error} />
+            <ErrorState message={error} onRetry={() => {
+              setLoading(true)
+              setError(null)
+              oauthApi.listAuthorized().then(res => setAuthorized(res.data ?? [])).catch(e => {
+                setError(e instanceof ApiError ? e.message : "加载失败")
+              }).finally(() => setLoading(false))
+            }} />
           ) : (
             <>
+              {/* 已授权应用 */}
               <Section
                 index="I"
                 eyebrow="已授权的"
-                title={
-                  <>
-                    您已放行的{" "}
-                    <span className="italic font-light text-starlight/90">天外来客</span>。
-                  </>
-                }
+                title={<><span className="italic font-light text-starlight/90">天外来客</span>。</>}
                 intro="它们代您访问这扇窗。如果您不再信任某一位，可在此收回它的入场券。"
               >
                 {authorized.length === 0 ? (
@@ -81,14 +90,18 @@ export function OAuthDashboard() {
                 ) : (
                   <div className="space-y-3">
                     {authorized.map((a) => (
-                      <AuthorizedRow key={a.id} app={a} onRevoked={async () => {
-                        try {
-                          await oauthApi.revokeAuthorization(a.id)
-                          setAuthorized((prev) => prev.filter((x) => x.id !== a.id))
-                        } catch {
-                          /* noop */
-                        }
-                      }} />
+                      <AuthorizedRow
+                        key={a.id}
+                        app={a}
+                        onRevoked={async () => {
+                          try {
+                            await oauthApi.revokeAuthorization(a.id)
+                            setAuthorized(prev => prev.filter(x => x.id !== a.id))
+                          } catch {
+                            // 静默失败
+                          }
+                        }}
+                      />
                     ))}
                   </div>
                 )}
@@ -96,14 +109,11 @@ export function OAuthDashboard() {
 
               <div className="editorial-divider my-20 md:my-24" />
 
+              {/* 权限说明 */}
               <Section
                 index="II"
                 eyebrow="关于权限"
-                title={
-                  <>
-                    看得见，<span className="italic font-light text-starlight/90">才放心</span>。
-                  </>
-                }
+                title={<><span className="italic font-light text-starlight/90">才放心</span>。</>}
                 intro="星图仪在请求权限时，只能请求您已勾选的范围。下表是当前所有可被请求的权限。"
               >
                 <OAuthScopeList scopes={["profile", "email", "read:mail", "write:mail"]} />
@@ -115,6 +125,10 @@ export function OAuthDashboard() {
     </div>
   )
 }
+
+// ============================================================================
+// 页面头部
+// ============================================================================
 
 function Header({
   email,
@@ -144,7 +158,7 @@ function Header({
         </span>
       </h1>
       <p className="mt-8 text-bone/60 text-[15.5px] leading-[1.9] font-light max-w-[52ch]">
-        在这张台前，您可以查看与撤销已授权的第三方应用 —{" "}
+        在这张台前，您可以查看与撤销已授权的第三方应用 —
         <span className="text-bone/85">决定谁可以代您读，谁可以代您写。</span>
       </p>
       {authed && email && (
@@ -166,6 +180,10 @@ function Header({
   )
 }
 
+// ============================================================================
+// Section 布局
+// ============================================================================
+
 function Section({
   index,
   eyebrow,
@@ -177,7 +195,6 @@ function Section({
   eyebrow: string
   title: React.ReactNode
   intro: string
-  cta?: React.ReactNode
   children: React.ReactNode
 }) {
   return (
@@ -204,31 +221,9 @@ function Section({
   )
 }
 
-function EmptyState({
-  title,
-  body,
-}: {
-  title: string
-  body: string
-}) {
-  return (
-    <div className="relative glass rounded-2xl p-10 md:p-14 overflow-hidden card-noise">
-      <div
-        className="absolute -top-20 -right-20 w-64 h-64 rounded-full pointer-events-none opacity-50"
-        style={{
-          background:
-            "radial-gradient(circle, rgba(184,168,217,0.12) 0%, transparent 60%)",
-        }}
-      />
-      <div className="relative flex flex-col items-center text-center">
-        <div className="text-mono-cosmic text-bone/35 mb-3">{title}</div>
-        <p className="text-bone/60 text-[14px] leading-[1.85] font-light max-w-[36ch]">
-          {body}
-        </p>
-      </div>
-    </div>
-  )
-}
+// ============================================================================
+// 已授权应用行
+// ============================================================================
 
 function AuthorizedRow({
   app,
@@ -238,6 +233,7 @@ function AuthorizedRow({
   onRevoked: () => void
 }) {
   const [busy, setBusy] = useState(false)
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -270,10 +266,7 @@ function AuthorizedRow({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11.5px]">
           <div className="flex flex-wrap gap-1.5">
             {app.scopes.slice(0, 4).map((s) => (
-              <span
-                key={s}
-                className="font-mono uppercase tracking-[0.16em] text-bone/55"
-              >
+              <span key={s} className="font-mono uppercase tracking-[0.16em] text-bone/55">
                 {s}
               </span>
             ))}
@@ -301,20 +294,44 @@ function AuthorizedRow({
   )
 }
 
+// ============================================================================
+// 空状态
+// ============================================================================
+
+function EmptyState({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="relative glass rounded-2xl p-10 md:p-14 overflow-hidden card-noise">
+      <div
+        className="absolute -top-20 -right-20 w-64 h-64 rounded-full pointer-events-none opacity-50"
+        style={{
+          background: "radial-gradient(circle, rgba(184,168,217,0.12) 0%, transparent 60%)",
+        }}
+      />
+      <div className="relative flex flex-col items-center text-center">
+        <div className="text-mono-cosmic text-bone/35 mb-3">{title}</div>
+        <p className="text-bone/60 text-[14px] leading-[1.85] font-light max-w-[36ch]">
+          {body}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+// ============================================================================
+// 未登录状态
+// ============================================================================
+
 function NotSignedIn() {
   return (
     <div className="relative glass-strong rounded-3xl p-10 md:p-16 overflow-hidden card-noise text-center max-w-2xl mx-auto">
       <div
         className="absolute -top-32 -right-32 w-80 h-80 rounded-full pointer-events-none opacity-60"
         style={{
-          background:
-            "radial-gradient(circle, rgba(212,182,140,0.18) 0%, transparent 60%)",
+          background: "radial-gradient(circle, rgba(212,182,140,0.18) 0%, transparent 60%)",
         }}
       />
       <div className="relative">
-        <div className="text-mono-cosmic text-bone/45 mb-6">
-          请先回到信箱
-        </div>
+        <div className="text-mono-cosmic text-bone/45 mb-6">请先回到信箱</div>
         <h2 className="text-display text-[clamp(1.875rem,4vw,2.75rem)] leading-[1.15] tracking-[-0.025em] text-bone mb-5 max-w-[20ch] mx-auto">
           凭证台需要您先{" "}
           <span className="italic font-light text-starlight/90">落座</span>。
@@ -335,6 +352,10 @@ function NotSignedIn() {
   )
 }
 
+// ============================================================================
+// 加载状态
+// ============================================================================
+
 function LoadingState() {
   return (
     <div className="space-y-3">
@@ -349,17 +370,27 @@ function LoadingState() {
   )
 }
 
-function ErrorState({ message }: { message: string }) {
+// ============================================================================
+// 错误状态
+// ============================================================================
+
+function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div className="relative glass rounded-2xl p-8 overflow-hidden card-noise">
       <div className="text-mono-cosmic text-starlight/70 mb-3">无法加载</div>
-      <p className="text-bone/60 text-[14px] leading-[1.8] font-light max-w-[40ch]">
-        {message}。 请稍后重试，或回到{" "}
-        <Link href="/" className="text-bone hover:text-starlight transition-colors duration-500">
-          夜空
-        </Link>
-        。
+      <p className="text-bone/60 text-[14px] leading-[1.8] font-light max-w-[40ch] mb-5">
+        {message}
       </p>
+      <button
+        onClick={onRetry}
+        className="text-[13px] text-starlight/80 hover:text-starlight transition-colors"
+      >
+        点击重试
+      </button>
+      <span className="text-bone/25 mx-2">或</span>
+      <Link href="/" className="text-[13px] text-bone/55 hover:text-bone transition-colors">
+        回到夜空
+      </Link>
     </div>
   )
 }
