@@ -6,9 +6,16 @@
 2. 同步已存在管理员的 nickname / is_active
 3. 检测密码是否与 YAML 一致，默认自动同步（可关闭）
 4. 标记 YAML 中不存在但 DB 中存在的孤儿账号（仅告警，不删除）
+
+执行时机：
+- 通过 ``apps.admin.apps.AdminConfig.connect_signals`` 接入 ``post_migrate`` 信号，
+  保证在迁移完成、表结构存在之后再访问数据库，避开 Django 的 APPS_NOT_READY 警告。
+- 同时提供一个可在运行时手动触发的入口 ``sync_admin_users``，供管理命令或启动脚本调用。
 """
 
 import logging
+
+from django.db.utils import OperationalError, ProgrammingError
 
 from core.config_loader import config
 
@@ -25,17 +32,31 @@ def sync_admin_users(force_password: bool = True) -> dict:
 
     Returns:
         dict: 统计信息 { created, updated, password_synced, skipped, orphaned }
+
+    Note:
+        当数据库尚未就绪（例如表未迁移）时，函数会捕获 OperationalError /
+        ProgrammingError 并返回空统计，不会抛出异常。
     """
     from apps.admin.models import AdminUser
 
-    admin_users_cfg = config.get("admin_users", [])
+    try:
+        admin_users_cfg = config.get("admin_users", [])
+    except Exception:
+        logger.warning("读取 admin_users 配置失败，已跳过管理员初始化", exc_info=True)
+        return {"created": 0, "updated": 0, "password_synced": 0, "skipped": 0, "orphaned": 0}
+
     if not admin_users_cfg:
         logger.warning("config.yaml 中未配置 admin_users，跳过管理员初始化")
         return {"created": 0, "updated": 0, "password_synced": 0, "skipped": 0, "orphaned": 0}
 
     stats = {"created": 0, "updated": 0, "password_synced": 0, "skipped": 0, "orphaned": 0}
-
     yaml_usernames = set()
+
+    try:
+        existing_qs = AdminUser.objects.all()
+    except (OperationalError, ProgrammingError) as exc:
+        logger.warning("管理员表尚未就绪，跳过同步: %s", exc)
+        return stats
 
     for entry in admin_users_cfg:
         username = entry.get("username", "").strip()
@@ -47,7 +68,12 @@ def sync_admin_users(force_password: bool = True) -> dict:
             continue
 
         yaml_usernames.add(username)
-        existing = AdminUser.objects.filter(username=username).first()
+
+        try:
+            existing = AdminUser.objects.filter(username=username).first()
+        except (OperationalError, ProgrammingError) as exc:
+            logger.warning("查询管理员失败，已跳过 (%s): %s", username, exc)
+            continue
 
         if existing:
             updated = False
@@ -75,7 +101,11 @@ def sync_admin_users(force_password: bool = True) -> dict:
                     )
 
             if updated or "password_hash" in fields:
-                existing.save(update_fields=fields + ["updated_at"])
+                try:
+                    existing.save(update_fields=fields + ["updated_at"])
+                except (OperationalError, ProgrammingError) as exc:
+                    logger.warning("保存管理员失败，已跳过 (%s): %s", username, exc)
+                    continue
                 stats["updated"] += 1
                 if fields:
                     logger.info(
@@ -86,15 +116,27 @@ def sync_admin_users(force_password: bool = True) -> dict:
         else:
             admin_user = AdminUser(username=username, nickname=nickname, is_active=True)
             admin_user.set_password(password)
-            admin_user.save()
+            try:
+                admin_user.save()
+            except (OperationalError, ProgrammingError) as exc:
+                logger.warning("创建管理员失败，已跳过 (%s): %s", username, exc)
+                continue
             stats["created"] += 1
             logger.info("创建管理员账号: %s", username)
 
-    orphaned = AdminUser.objects.exclude(username__in=yaml_usernames)
-    orphaned_count = orphaned.count()
+    try:
+        orphaned = AdminUser.objects.exclude(username__in=yaml_usernames)
+        orphaned_count = orphaned.count()
+    except (OperationalError, ProgrammingError) as exc:
+        logger.warning("查询孤儿管理员失败，已跳过: %s", exc)
+        orphaned_count = 0
+
     if orphaned_count:
         stats["orphaned"] = orphaned_count
-        orphaned_names = list(orphaned.values_list("username", flat=True))
+        try:
+            orphaned_names = list(orphaned.values_list("username", flat=True))
+        except Exception:
+            orphaned_names = []
         logger.warning(
             "发现 %d 个孤儿管理员账号（YAML 中未配置）: %s",
             orphaned_count,
