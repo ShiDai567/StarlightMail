@@ -2,8 +2,8 @@
 
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
-import { motion, useReducedMotion } from "motion/react"
-import { MagnifyingGlass, Bell, PenNib, ArrowsClockwise } from "@phosphor-icons/react"
+import { AnimatePresence, motion, useReducedMotion } from "motion/react"
+import { MagnifyingGlass, Bell, PenNib, ArrowsClockwise, X } from "@phosphor-icons/react"
 import { mediaUrl } from "@/lib/api"
 
 interface Props {
@@ -22,6 +22,7 @@ interface Props {
 export function MailTopbar({ query, onQuery, onCompose, composing, onSync, syncing, onSettings, avatarUrl, nickname, hasNotifications }: Props) {
   const reduce = useReducedMotion()
   const searchRef = useRef<HTMLInputElement>(null)
+  const notifRef = useRef<HTMLDivElement>(null)
   const [notifOpen, setNotifOpen] = useState(false)
 
   useEffect(() => {
@@ -34,6 +35,25 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [])
+
+  // 通知弹层：点击外部 / Esc 关闭（与登录页域名下拉同一套交互契约）
+  useEffect(() => {
+    if (!notifOpen) return
+    const onClick = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false)
+      }
+    }
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNotifOpen(false)
+    }
+    document.addEventListener("mousedown", onClick)
+    document.addEventListener("keydown", onEsc)
+    return () => {
+      document.removeEventListener("mousedown", onClick)
+      document.removeEventListener("keydown", onEsc)
+    }
+  }, [notifOpen])
   return (
     <motion.header
       initial={reduce ? false : { y: -16, opacity: 0 }}
@@ -71,12 +91,26 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
               value={query}
               onChange={(e) => onQuery(e.target.value)}
               placeholder="搜索档案..."
-              className="w-full h-full pl-11 pr-4 md:pr-24 bg-transparent text-[13.5px] text-bone placeholder:text-bone/30 focus:outline-none"
+              className="w-full h-full pl-11 pr-10 md:pr-24 bg-transparent text-[13.5px] text-bone placeholder:text-bone/30 focus:outline-none"
             />
-            <span className="hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 items-center gap-1.5 text-mono-cosmic text-bone/30">
-              <kbd className="px-1.5 py-0.5 rounded border border-white/10 bg-white/[0.02]">⌘</kbd>
-              <kbd className="px-1.5 py-0.5 rounded border border-white/10 bg-white/[0.02]">K</kbd>
-            </span>
+            {query ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onQuery("")
+                  searchRef.current?.focus()
+                }}
+                aria-label="清空搜索"
+                className="absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-bone/40 hover:text-bone hover:bg-white/[0.06] transition-colors duration-200"
+              >
+                <X size={11} weight="bold" />
+              </button>
+            ) : (
+              <span className="hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 items-center gap-1.5 text-mono-cosmic text-bone/30">
+                <kbd className="px-1.5 py-0.5 rounded border border-white/10 bg-white/[0.02]">⌘</kbd>
+                <kbd className="px-1.5 py-0.5 rounded border border-white/10 bg-white/[0.02]">K</kbd>
+              </span>
+            )}
           </div>
         </div>
 
@@ -87,7 +121,7 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
               onClick={onSync}
               disabled={syncing}
               aria-label="同步"
-              className="w-9 h-9 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 hover:text-bone hover:border-white/[0.16] hover:bg-white/[0.04] transition-all duration-500 flex items-center justify-center disabled:opacity-50"
+              className="w-9 h-9 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 hover:text-bone hover:border-white/[0.16] hover:bg-white/[0.04] transition-[color,border-color,background-color] duration-300 flex items-center justify-center disabled:opacity-50"
             >
               <ArrowsClockwise
                 size={15}
@@ -100,7 +134,7 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
           <button
             onClick={onCompose}
             aria-pressed={composing}
-            className={`group relative inline-flex items-center gap-2 h-9 px-4 rounded-full text-[12.5px] font-medium tracking-wide overflow-hidden transition-all duration-500 active:scale-[0.98] ${
+            className={`group relative inline-flex items-center gap-2 h-9 px-4 rounded-full text-[12.5px] font-medium tracking-wide overflow-hidden transition-[transform,background-color,border-color] duration-200 ease-out active:scale-[0.97] active:duration-100 hover:scale-[1.02] ${
               composing
                 ? "bg-starlight text-void border border-starlight"
                 : "bg-bone text-void border border-transparent hover:scale-[1.02]"
@@ -115,9 +149,11 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
             />
           </button>
 
-          <div className="hidden md:block relative">
+          <div className="hidden md:block relative" ref={notifRef}>
             <IconButton
               aria-label="通知"
+              aria-haspopup="true"
+              aria-expanded={notifOpen}
               onClick={() => setNotifOpen((v) => !v)}
             >
               <Bell size={15} weight="light" />
@@ -125,12 +161,21 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
                 <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-starlight shadow-[0_0_8px_rgba(212,182,140,0.6)]" />
               )}
             </IconButton>
-            {notifOpen && (
-              <div className="absolute right-0 top-full mt-2 w-72 glass-strong rounded-xl p-4 card-noise z-50">
-                <div className="text-mono-cosmic text-bone/40 mb-2">通知</div>
-                <p className="text-bone/50 text-[13px] font-light leading-[1.7]">暂无新通知</p>
-              </div>
-            )}
+            <AnimatePresence>
+              {notifOpen && (
+                <motion.div
+                  initial={reduce ? false : { opacity: 0, y: -6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.98, transition: { duration: 0.12 } }}
+                  transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                  style={{ transformOrigin: "top right" }}
+                  className="absolute right-0 top-full mt-2 w-72 glass-strong rounded-xl p-4 card-noise z-50"
+                >
+                  <div className="text-mono-cosmic text-bone/40 mb-2">通知</div>
+                  <p className="text-bone/50 text-[13px] font-light leading-[1.7]">暂无新通知</p>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           <Avatar onClick={onSettings} avatarUrl={avatarUrl} nickname={nickname} />
@@ -147,7 +192,7 @@ function IconButton({
   return (
     <button
       {...rest}
-      className="relative w-9 h-9 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 hover:text-bone hover:border-white/[0.16] hover:bg-white/[0.04] transition-all duration-500 flex items-center justify-center"
+      className="relative w-9 h-9 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 hover:text-bone hover:border-white/[0.16] hover:bg-white/[0.04] transition-[color,border-color,background-color] duration-300 flex items-center justify-center"
     >
       {children}
     </button>

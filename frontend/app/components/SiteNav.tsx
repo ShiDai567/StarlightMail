@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import Link from "next/link"
 import { motion, AnimatePresence } from "motion/react"
 import { PenNib, X, List } from "@phosphor-icons/react"
@@ -15,6 +15,8 @@ const links = [
 export function SiteNav() {
   const [scrolled, setScrolled] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const drawerRef = useRef<HTMLDivElement>(null)
+  const menuBtnRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24)
@@ -32,13 +34,47 @@ export function SiteNav() {
     return () => document.removeEventListener("keydown", onEsc)
   }, [mobileOpen])
 
+  // 抽屉打开时：锁定背景滚动 + 焦点移入抽屉；关闭时归还焦点
+  useEffect(() => {
+    if (!mobileOpen) return
+    const prevOverflow = document.body.style.overflow
+    const prevActive = document.activeElement as HTMLElement | null
+    document.body.style.overflow = "hidden"
+    const raf = requestAnimationFrame(() => {
+      drawerRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus()
+    })
+    return () => {
+      cancelAnimationFrame(raf)
+      document.body.style.overflow = prevOverflow
+      prevActive?.focus?.()
+    }
+  }, [mobileOpen])
+
+  // Tab 焦点圈定在抽屉内
+  const trapTab = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Tab" || !drawerRef.current) return
+    const focusables = drawerRef.current.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled])'
+    )
+    if (focusables.length === 0) return
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+
   return (
     <>
       <motion.header
         initial={{ y: -16, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-        className={`fixed top-0 inset-x-0 z-50 transition-all duration-700 ${
+        className={`fixed top-0 inset-x-0 z-50 transition-[background-color,border-color,backdrop-filter] duration-500 ${
           scrolled
             ? "backdrop-blur-xl bg-void/55 border-b border-white/[0.06]"
             : "bg-transparent border-b border-transparent"
@@ -91,7 +127,7 @@ export function SiteNav() {
 
           <Link
             href="/mail"
-            className="group relative inline-flex items-center gap-2 h-9 px-4 rounded-full text-[12.5px] font-medium tracking-wide overflow-hidden transition-all duration-500 active:scale-[0.98] bg-bone text-void border border-transparent hover:scale-[1.02]"
+            className="group relative inline-flex items-center gap-2 h-9 px-4 rounded-full text-[12.5px] font-medium tracking-wide overflow-hidden transition-[transform,background-color,border-color] duration-200 ease-out hover:scale-[1.02] active:scale-[0.97] active:duration-100 bg-bone text-void border border-transparent"
           >
             <PenNib size={13} weight="light" className="relative z-10" />
             <span className="relative z-10">写信</span>
@@ -99,8 +135,10 @@ export function SiteNav() {
           </Link>
 
           <button
+            ref={menuBtnRef}
             onClick={() => setMobileOpen(true)}
             aria-label="打开菜单"
+            aria-expanded={mobileOpen}
             className="md:hidden w-9 h-9 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 flex items-center justify-center"
           >
             <List size={16} weight="light" />
@@ -119,15 +157,21 @@ export function SiteNav() {
               className="fixed inset-0 z-[60] bg-black/50 md:hidden"
             />
             <motion.div
+              ref={drawerRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="导航菜单"
+              onKeyDown={trapTab}
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
-              exit={{ x: "100%" }}
+              exit={{ x: "100%", transition: { duration: 0.25, ease: [0.32, 0.72, 0, 1] } }}
               transition={{ type: "spring", damping: 25, stiffness: 200 }}
               className="fixed top-0 right-0 bottom-0 z-[70] w-[280px] md:hidden bg-void/95 backdrop-blur-xl border-l border-white/[0.06] p-6 flex flex-col"
             >
               <div className="flex items-center justify-between mb-8">
                 <span className="text-display text-lg text-bone">StarlightMail</span>
                 <button
+                  data-autofocus
                   onClick={() => setMobileOpen(false)}
                   aria-label="关闭菜单"
                   className="w-8 h-8 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 flex items-center justify-center"

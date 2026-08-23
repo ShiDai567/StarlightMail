@@ -37,8 +37,10 @@ services:
     environment:
       - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
       - DEBUG=${DEBUG:-False}
-      - ALLOWED_HOSTS=localhost,127.0.0.1
-      - CORS_ALLOWED_ORIGINS=http://localhost:3000
+      # 从宿主机 .env 透传；compose 里不要写死，否则会覆盖 backend/.env 的配置。
+      # 默认值同时覆盖本地开发与 elsworld 部署域名
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost,127.0.0.1,code-8000.elsworld.cn}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,https://code-3000.elsworld.cn:7100}
       - STARLIGHT_FERNET_KEY=${STARLIGHT_FERNET_KEY:-}
     depends_on:
       db:
@@ -51,11 +53,15 @@ services:
     restart: unless-stopped
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        # NEXT_PUBLIC_* 在构建期被打进客户端 bundle，必须通过 build arg 注入
+        - NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL:-/api/v1}
+        - NEXT_PUBLIC_OAUTH_BASE_URL=${NEXT_PUBLIC_OAUTH_BASE_URL:-/oauth}
+        - NEXT_PUBLIC_MEDIA_BASE_URL=${NEXT_PUBLIC_MEDIA_BASE_URL:-/media/}
     ports:
       - "3000:3000"
-    environment:
-      - NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api/v1
     depends_on:
       - backend
     restart: unless-stopped

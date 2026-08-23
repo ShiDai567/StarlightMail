@@ -5,8 +5,9 @@ import { Mailbox } from "../components/Mailbox"
 export default function MailPage() {
   return (
     <div className="relative h-screen text-bone overflow-hidden">
-      <Nebula />
-      <StarField density={90} />
+      {/* 工具视图：星云限帧 + 星空静态化，把 GPU 让给写信与列表滚动 */}
+      <Nebula fps={30} />
+      <StarField density={60} twinkle={false} />
       <Mailbox />
     </div>
   )

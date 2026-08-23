@@ -87,14 +87,23 @@ export function MailViewer({ email, onStar, onBack, onReply, onReplyAll, onForwa
         <div className="flex items-center gap-1">
           <button
             onClick={() => onStar(email.id)}
-            className={`w-9 h-9 rounded-full border border-white/[0.06] bg-white/[0.02] flex items-center justify-center transition-all duration-500 hover:bg-white/[0.05] ${
+            className={`w-9 h-9 rounded-full border border-white/[0.06] bg-white/[0.02] flex items-center justify-center transition-[color,border-color,background-color] duration-300 hover:bg-white/[0.05] active:scale-90 ${
               email.starred
                 ? "text-starlight border-starlight/30"
                 : "text-bone/40 hover:text-bone"
             }`}
             aria-label="加星标"
+            aria-pressed={email.starred}
           >
-            <Star size={14} weight={email.starred ? "fill" : "light"} />
+            <motion.span
+              key={email.starred ? "starred" : "plain"}
+              initial={email.starred ? { scale: 0.5, opacity: 0.4 } : false}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: "spring", stiffness: 500, damping: 16 }}
+              className="inline-flex"
+            >
+              <Star size={14} weight={email.starred ? "fill" : "light"} />
+            </motion.span>
           </button>
         </div>
       </div>
@@ -180,7 +189,7 @@ export function MailViewer({ email, onStar, onBack, onReply, onReplyAll, onForwa
 
       {/* Body */}
       {loadError ? (
-        <div className="rounded-xl border border-starlight/25 bg-starlight/[0.04] p-5 text-[13px] text-bone/70 leading-[1.7] font-light">
+        <div role="alert" className="rounded-xl border border-starlight/25 bg-starlight/[0.04] p-5 text-[13px] text-bone/70 leading-[1.7] font-light">
           {loadError}
         </div>
       ) : !hasHtml && !hasText ? (
@@ -281,14 +290,23 @@ function ModeButton({
       onClick={onClick}
       disabled={disabled}
       aria-pressed={active}
-      className={`relative inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[11.5px] tracking-wide transition-all duration-500 ${
+      className={`relative inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[11.5px] tracking-wide ${
         active
-          ? "bg-starlight/15 text-starlight"
+          ? "text-starlight"
           : "text-bone/50 hover:text-bone/80"
       } ${disabled ? "opacity-30 cursor-not-allowed" : ""}`}
     >
-      {icon}
-      <span>{label}</span>
+      {active && (
+        <motion.span
+          layoutId="mail-mode-pill"
+          className="absolute inset-0 rounded-full bg-starlight/15"
+          transition={{ type: "spring", duration: 0.45, bounce: 0.15 }}
+        />
+      )}
+      <span className={`relative z-10 inline-flex items-center gap-1.5 transition-colors duration-300`}>
+        {icon}
+        <span>{label}</span>
+      </span>
     </button>
   )
 }
@@ -409,7 +427,7 @@ function ToolbarButton({
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className="w-9 h-9 rounded-full border border-transparent hover:border-white/[0.08] hover:bg-white/[0.02] text-bone/50 hover:text-bone flex items-center justify-center transition-all duration-500 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-bone/50 focus-visible:ring-2 focus-visible:ring-starlight/50 focus-visible:ring-offset-1 focus-visible:ring-offset-void"
+      className="w-9 h-9 rounded-full border border-transparent hover:border-white/[0.08] hover:bg-white/[0.02] text-bone/50 hover:text-bone flex items-center justify-center transition-[color,border-color,background-color,transform] duration-200 ease-out active:scale-[0.94] disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-bone/50 focus-visible:ring-2 focus-visible:ring-starlight/50 focus-visible:ring-offset-1 focus-visible:ring-offset-void"
     >
       <Icon size={15} weight="light" />
     </button>

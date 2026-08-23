@@ -53,7 +53,7 @@ export function Button({
   disabled = false,
 }: ButtonProps) {
   const v = variantClass[variant]
-  const cls = `group relative inline-flex items-center justify-center gap-2.5 rounded-full font-medium tracking-wide overflow-hidden transition-all duration-500 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-40 disabled:hover:scale-100 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-starlight/50 focus-visible:ring-offset-1 focus-visible:ring-offset-void outline-none ${sizeClass[size]} ${v.base} ${className}`
+  const cls = `group relative inline-flex items-center justify-center gap-2.5 rounded-full font-medium tracking-wide overflow-hidden transition-[transform,background-color,border-color,color] duration-200 ease-out hover:scale-[1.02] active:scale-[0.97] active:duration-100 disabled:opacity-40 disabled:hover:scale-100 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-starlight/50 focus-visible:ring-offset-1 focus-visible:ring-offset-void outline-none ${sizeClass[size]} ${v.base} ${className}`
 
   const inner = (
     <>
@@ -66,7 +66,7 @@ export function Button({
         <span className="relative z-10">{children}</span>
       )}
       {trailing !== undefined && (
-        <span className="relative z-10 inline-flex flex-shrink-0 transition-transform duration-500 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
+        <span className="relative z-10 inline-flex flex-shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
           {trailing}
         </span>
       )}

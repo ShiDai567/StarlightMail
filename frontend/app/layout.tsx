@@ -42,6 +42,7 @@ export default function RootLayout({
   return (
     <html
       lang="zh-CN"
+      data-scroll-behavior="smooth"
       className={`dark ${cormorant.variable} ${manrope.variable} ${jetbrainsMono.variable}`}
     >
       <body>

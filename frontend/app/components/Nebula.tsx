@@ -98,7 +98,7 @@ void main() {
 }
 `
 
-export function Nebula() {
+export function Nebula({ fps }: { fps?: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animationRef = useRef<number>(0)
   const [noWebGL, setNoWebGL] = useState(false)
@@ -168,11 +168,17 @@ export function Nebula() {
     window.addEventListener("resize", resize)
 
     const start = performance.now()
+    // fps 上限：工具视图（如 /mail）可传入较低帧率，星云本身漂移极慢，30fps 足够丝滑
+    const frameInterval = fps ? 1000 / fps : 0
+    let lastFrame = 0
     const render = (t: number) => {
-      const elapsed = (t - start) / 1000
-      gl.uniform1f(uTime, elapsed)
-      gl.uniform2f(uRes, renderWidth, renderHeight)
-      gl.drawArrays(gl.TRIANGLES, 0, 6)
+      if (frameInterval === 0 || t - lastFrame >= frameInterval) {
+        lastFrame = t
+        const elapsed = (t - start) / 1000
+        gl.uniform1f(uTime, elapsed)
+        gl.uniform2f(uRes, renderWidth, renderHeight)
+        gl.drawArrays(gl.TRIANGLES, 0, 6)
+      }
       animationRef.current = requestAnimationFrame(render)
     }
     animationRef.current = requestAnimationFrame(render)
@@ -181,7 +187,7 @@ export function Nebula() {
       cancelAnimationFrame(animationRef.current)
       window.removeEventListener("resize", resize)
     }
-  }, [])
+  }, [fps])
 
   if (noWebGL) {
     return (

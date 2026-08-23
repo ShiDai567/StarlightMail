@@ -1,9 +1,9 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
-import { ArrowsClockwise } from "@phosphor-icons/react"
+import { ArrowsClockwise, X } from "@phosphor-icons/react"
 import type { Email, FolderId, LabelId } from "../data"
 import { MailTopbar } from "./MailTopbar"
 import { MailSidebar } from "./MailSidebar"
@@ -19,6 +19,19 @@ import { authApi, mailApi } from "@/lib/mailApi"
 type RightPane = "viewer" | "compose" | "settings"
 type MobileView = "list" | "viewer"
 
+type MoveKind = Parameters<typeof mailApi.move>[1]
+
+/** 撤销 toast 状态：记录被移动的邮件与恢复方式 */
+interface UndoState {
+  key: number
+  message: string
+  /** null 表示 API 不支持移回原文件夹（sent/drafts），仅展示结果不提供撤销 */
+  restoreKind: MoveKind | null
+  emailId: string
+}
+
+const UNDO_WINDOW_MS = 7000
+
 export function Mailbox() {
   const reduce = useReducedMotion()
   const router = useRouter()
@@ -27,12 +40,16 @@ export function Mailbox() {
   const [activeLabel, setActiveLabel] = useState<LabelId | null>(null)
   const [filter, setFilter] = useState<"all" | "unread" | "starred">("all")
   const [query, setQuery] = useState("")
+  const [debouncedQuery, setDebouncedQuery] = useState("")
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [pane, setPane] = useState<RightPane>("viewer")
   const [mobileView, setMobileView] = useState<MobileView>("list")
   const [avatarUrl, setAvatarUrl] = useState("")
   const [nickname, setNickname] = useState("")
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [undoState, setUndoState] = useState<UndoState | null>(null)
+  const undoTimerRef = useRef<number | null>(null)
   const [draftEdit, setDraftEdit] = useState<{
     draftId: string
     to: string
@@ -70,6 +87,17 @@ export function Mailbox() {
     setSelectedId(null)
   }, [mailbox.folder])
 
+  // 搜索防抖：输入即时回显，过滤延迟生效，避免每键全量扫描
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedQuery(query), 180)
+    return () => window.clearTimeout(t)
+  }, [query])
+
+  const showActionError = (message: string) => {
+    setActionError(message)
+    window.setTimeout(() => setActionError((cur) => (cur === message ? null : cur)), 6000)
+  }
+
   const visible = useMemo<Email[]>(() => {
     let list: Email[] = mailbox.emails
 
@@ -86,8 +114,8 @@ export function Mailbox() {
     if (filter === "unread") list = list.filter((e) => e.unread)
     if (filter === "starred") list = list.filter((e) => e.starred)
 
-    if (query.trim()) {
-      const q = query.toLowerCase()
+    if (debouncedQuery.trim()) {
+      const q = debouncedQuery.toLowerCase()
       list = list.filter(
         (e) =>
           e.subject.toLowerCase().includes(q) ||
@@ -98,7 +126,7 @@ export function Mailbox() {
       )
     }
     return list
-  }, [mailbox.emails, mailbox.folder, activeLabel, filter, query])
+  }, [mailbox.emails, mailbox.folder, activeLabel, filter, debouncedQuery])
 
   const summarySelected = useMemo(
     () => visible.find((e) => e.id === selectedId) ?? null,
@@ -165,7 +193,8 @@ export function Mailbox() {
         setPane("compose")
         setMobileView("viewer")
       } catch {
-        // 无法打开草稿，静默失败
+        // 打开失败必须可见，否则用户会以为"点了没反应"
+        showActionError("草稿打开失败，请稍后重试。")
       }
       return
     }
@@ -174,6 +203,57 @@ export function Mailbox() {
     setPane("viewer")
     setMobileView("viewer")
   }
+
+  /**
+   * 乐观移动 + 撤销。
+   * - moveTo 内部已做乐观移除与失败回滚
+   * - 成功后弹出底部 toast，窗口期内可移回原文件夹
+   * - sent/drafts 来源的邮件 API 不支持移回（仅 trash/archive/inbox/junk），只展示结果
+   */
+  const moveWithUndo = async (id: string, kind: "trash" | "archive") => {
+    const source = mailbox.emails.find((e) => e.id === id)
+    const restoreKind = toRestoreKind(mailbox.folder)
+    try {
+      await mailbox.moveTo(id, kind)
+    } catch {
+      showActionError(kind === "trash" ? "删除失败，请稍后重试。" : "归档失败，请稍后重试。")
+      return
+    }
+    if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current)
+    const key = Date.now()
+    setUndoState({
+      key,
+      message:
+        (kind === "trash" ? "已移入废纸篓" : "已归档") +
+        (source?.subject ? ` · ${truncate(source.subject, 24)}` : ""),
+      restoreKind,
+      emailId: id,
+    })
+    undoTimerRef.current = window.setTimeout(() => setUndoState(null), UNDO_WINDOW_MS)
+  }
+
+  const performUndo = async () => {
+    if (!undoState) return
+    const { emailId, restoreKind } = undoState
+    setUndoState(null)
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current)
+      undoTimerRef.current = null
+    }
+    if (!restoreKind) return
+    try {
+      await mailApi.move(Number(emailId), restoreKind)
+      await mailbox.refresh()
+    } catch {
+      showActionError("恢复失败，请到废纸篓中手动移回。")
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current)
+    }
+  }, [])
 
   const switchFolder = (next: FolderId) => {
     mailbox.setFolder(next)
@@ -216,15 +296,29 @@ export function Mailbox() {
       />
 
       {mailbox.error && (
-        <div className="px-5 md:px-8 py-2.5 border-b border-starlight/20 bg-starlight/[0.04] text-[12px] text-bone/70 flex items-center gap-3">
+        <div role="alert" className="px-5 md:px-8 py-2.5 border-b border-starlight/20 bg-starlight/[0.04] text-[12px] text-bone/70 flex items-center gap-3">
           <span className="w-1.5 h-1.5 rounded-full bg-starlight" />
           <span className="flex-1">{mailbox.error}</span>
           <button
             onClick={mailbox.refresh}
-            className="inline-flex items-center gap-1.5 text-bone/55 hover:text-bone transition-colors duration-500"
+            className="inline-flex items-center gap-1.5 text-bone/55 hover:text-bone transition-colors duration-300"
           >
             <ArrowsClockwise size={12} weight="light" />
             <span>重试</span>
+          </button>
+        </div>
+      )}
+
+      {actionError && (
+        <div role="alert" className="px-5 md:px-8 py-2.5 border-b border-white/[0.08] bg-white/[0.03] text-[12px] text-bone/70 flex items-center gap-3">
+          <span className="w-1.5 h-1.5 rounded-full bg-bone/50" />
+          <span className="flex-1">{actionError}</span>
+          <button
+            onClick={() => setActionError(null)}
+            aria-label="关闭提示"
+            className="text-bone/40 hover:text-bone transition-colors duration-200"
+          >
+            <X size={11} weight="bold" />
           </button>
         </div>
       )}
@@ -320,8 +414,8 @@ export function Mailbox() {
                 key={selected.id}
                 initial={reduce ? false : { opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                exit={{ opacity: 0, transition: { duration: 0.15 } }}
+                transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
                 className="h-full overflow-y-auto"
               >
                 <MailViewer
@@ -343,12 +437,8 @@ export function Mailbox() {
                     setPane("compose")
                     setMobileView("viewer")
                   }}
-                  onArchive={async (id) => {
-                    try { await mailApi.move(Number(id), "archive"); mailbox.refresh(); } catch {}
-                  }}
-                  onDelete={async (id) => {
-                    try { await mailApi.move(Number(id), "trash"); mailbox.refresh(); } catch {}
-                  }}
+                  onArchive={(id) => { void moveWithUndo(id, "archive") }}
+                  onDelete={(id) => { void moveWithUndo(id, "trash") }}
                   loading={detailLoading}
                   loadError={detailError}
                 />
@@ -359,6 +449,39 @@ export function Mailbox() {
           </AnimatePresence>
         </div>
       </div>
+
+      {/* Undo toast —— 撤销窗口期内固定于底部，读屏用户通过 role=status 获知 */}
+      <AnimatePresence>
+        {undoState && (
+          <motion.div
+            key={undoState.key}
+            role="status"
+            initial={reduce ? false : { opacity: 0, y: 16, x: "-50%" }}
+            animate={{ opacity: 1, y: 0, x: "-50%" }}
+            exit={{ opacity: 0, y: 8, x: "-50%", transition: { duration: 0.15 } }}
+            transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
+            className="fixed bottom-20 md:bottom-8 left-1/2 z-[80] glass-strong rounded-full pl-5 pr-2 py-2 flex items-center gap-4 card-noise max-w-[calc(100vw-2rem)]"
+          >
+            <span className="text-[12.5px] text-bone/75 font-light truncate">{undoState.message}</span>
+            {undoState.restoreKind ? (
+              <button
+                onClick={() => { void performUndo() }}
+                className="flex-shrink-0 h-8 px-4 rounded-full bg-bone text-void text-[12px] font-medium tracking-wide transition-transform duration-150 ease-out active:scale-[0.97]"
+              >
+                撤销
+              </button>
+            ) : (
+              <button
+                onClick={() => setUndoState(null)}
+                aria-label="关闭提示"
+                className="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-bone/40 hover:text-bone transition-colors duration-200"
+              >
+                <X size={11} weight="bold" />
+              </button>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Mobile Bottom Navigation */}
       <nav className="md:hidden flex-shrink-0 h-16 bg-void/60 backdrop-blur-xl border-t border-white/[0.06] flex items-center justify-around px-2" aria-label="底部导航">
@@ -447,6 +570,30 @@ function MailGate() {
       </span>
     </div>
   )
+}
+
+/**
+ * 撤销恢复目标：把当前视图文件夹映射回 move API 支持的 kind。
+ * - starred 是 inbox 的前端过滤视图 → 移回 inbox
+ * - sent/drafts 来源的邮件 API 无法移回 → 返回 null（toast 不显示撤销按钮）
+ */
+function toRestoreKind(folder: FolderId): MoveKind | null {
+  switch (folder) {
+    case "inbox":
+    case "starred":
+      return "inbox"
+    case "junk":
+      return "junk"
+    case "archive":
+    case "trash":
+      return folder
+    default:
+      return null
+  }
+}
+
+function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text
 }
 
 function EmptyPane({ folder, loading }: { folder: FolderId; loading: boolean }) {

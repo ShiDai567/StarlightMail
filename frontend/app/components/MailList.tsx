@@ -73,24 +73,24 @@ export function MailList({
             <h2 className="text-display text-2xl md:text-3xl md:text-[2rem] text-bone tracking-tight leading-none truncate">
               {heading}
             </h2>
-            {loading && (
-              <ArrowsClockwise
-                size={13}
-                weight="light"
-                className="text-starlight/80 animate-spin flex-shrink-0"
-                aria-label="加载中"
-              />
-            )}
           </div>
           <div className="flex items-center gap-3 flex-shrink-0">
-            {onRefresh && !loading && (
+            {onRefresh && (
               <button
                 onClick={onRefresh}
-                className="text-bone/30 hover:text-bone/70 transition-colors duration-500"
-                aria-label="刷新"
+                disabled={loading}
+                className="text-bone/30 hover:text-bone/70 transition-colors duration-300 disabled:cursor-default disabled:hover:text-bone/30"
+                aria-label={loading ? "加载中" : "刷新"}
                 title="刷新"
               >
-                <ArrowsClockwise size={12} weight="light" />
+                {/* 固定占位：loading 时原地变 spinner，避免布局抖动 */}
+                <span className="w-3 h-3 flex items-center justify-center">
+                  <ArrowsClockwise
+                    size={12}
+                    weight="light"
+                    className={loading ? "animate-spin text-starlight/80" : ""}
+                  />
+                </span>
               </button>
             )}
             <span
@@ -433,7 +433,7 @@ function MailRow({
             </div>
           </div>
 
-          {/* Star */}
+          {/* Star —— 切换瞬间给一个轻微的 spring 弹跳，强化"点亮"反馈 */}
           <button
             type="button"
             onClick={(e) => {
@@ -441,16 +441,22 @@ function MailRow({
               onStar()
             }}
             aria-label="切换星标"
-            className={`flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center transition-colors duration-500 focus:outline-none focus-visible:text-bone ${
+            aria-pressed={email.starred}
+            className={`flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center transition-colors duration-300 focus:outline-none focus-visible:text-bone active:scale-90 ${
               email.starred
                 ? "text-starlight"
                 : "text-bone/20 hover:text-bone/50"
             }`}
           >
-            <Star
-              size={14}
-              weight={email.starred ? "fill" : "light"}
-            />
+            <motion.span
+              key={email.starred ? "starred" : "plain"}
+              initial={email.starred ? { scale: 0.5, opacity: 0.4 } : false}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: "spring", stiffness: 500, damping: 16 }}
+              className="inline-flex"
+            >
+              <Star size={14} weight={email.starred ? "fill" : "light"} />
+            </motion.span>
           </button>
         </div>
       </div>

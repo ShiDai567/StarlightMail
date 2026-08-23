@@ -12,14 +12,16 @@ const API_BASE = (() => {
   if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_BASE_URL) {
     return process.env.NEXT_PUBLIC_API_BASE_URL.replace(/\/$/, "")
   }
-  return "http://localhost:8000/api/v1"
+  // 默认走同源相对路径：开发由 Next rewrites 代理、生产由 nginx 反代，
+  // 浏览器永远请求当前域名，从架构上消除跨域问题
+  return "/api/v1"
 })()
 
 const OAUTH_BASE = (() => {
   if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_OAUTH_BASE_URL) {
     return process.env.NEXT_PUBLIC_OAUTH_BASE_URL.replace(/\/$/, "")
   }
-  return "http://localhost:8000/oauth"
+  return "/oauth"
 })()
 
 const TOKEN_KEY = "slm_token"
@@ -95,7 +97,23 @@ interface RequestOptions {
 }
 
 function buildUrl(base: string, path: string, query?: RequestOptions["query"]): string {
-  const url = path.startsWith("http") ? new URL(path) : new URL(base + (path.startsWith("/") ? path : `/${path}`))
+  const cleanPath = path.startsWith("/") ? path : `/${path}`
+
+  // 同源相对模式（如 "/api/v1"）：交给 Next.js rewrites 代理转发，浏览器侧不产生跨域请求
+  if (!base.startsWith("http") && !path.startsWith("http")) {
+    let qs = ""
+    if (query) {
+      const params = new URLSearchParams()
+      for (const [k, v] of Object.entries(query)) {
+        if (v === undefined || v === null) continue
+        params.set(k, String(v))
+      }
+      qs = params.toString()
+    }
+    return `${base.replace(/\/$/, "")}${cleanPath}${qs ? `?${qs}` : ""}`
+  }
+
+  const url = path.startsWith("http") ? new URL(path) : new URL(base + cleanPath)
   if (query) {
     for (const [k, v] of Object.entries(query)) {
       if (v === undefined || v === null) continue

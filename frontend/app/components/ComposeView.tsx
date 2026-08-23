@@ -57,27 +57,30 @@ export function ComposeView({
       return
     }
     const hasContent = to.trim() || subject.trim() || body.trim()
-    if (hasContent) {
-      setSavingDraft(true)
-      try {
-        await mailApi.saveDraft({
-          to: to.trim(),
-          subject: subject.trim(),
-          body: body.trim(),
-        })
-      } catch {
-        setDraftError("草稿保存失败，内容可能未保存")
-        window.setTimeout(() => setDraftError(null), 5000)
-      } finally {
-        setSavingDraft(false)
-      }
+    if (!hasContent) {
+      onCloseRef.current()
+      return
     }
-    onCloseRef.current()
+    // 保存成功才关闭；失败时留在编辑器里，避免用户在不知情的情况下丢失内容
+    setSavingDraft(true)
+    try {
+      await mailApi.saveDraft({
+        to: to.trim(),
+        subject: subject.trim(),
+        body: body.trim(),
+      })
+      onCloseRef.current()
+    } catch {
+      setDraftError("草稿保存失败，内容仍保留在编辑器中。请重试，或手动复制后刷新页面。")
+      window.setTimeout(() => setDraftError(null), 8000)
+    } finally {
+      setSavingDraft(false)
+    }
   }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !sending) saveDraftAndClose.current()
+      if (e.key === "Escape" && !sending && !savingDraft) saveDraftAndClose.current()
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault()
         handleSendRef.current()
@@ -85,7 +88,7 @@ export function ComposeView({
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [sending])
+  }, [sending, savingDraft])
 
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -153,8 +156,8 @@ export function ComposeView({
     <motion.div
       initial={reduce ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+      exit={{ opacity: 0, transition: { duration: 0.15 } }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
       className="relative z-10 h-full flex flex-col"
     >
       {/* ── 固定工具栏 ── */}
@@ -162,13 +165,17 @@ export function ComposeView({
         <button
           type="button"
           onClick={() => saveDraftAndClose.current()}
-          disabled={sending}
-          className="inline-flex items-center gap-2 text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-500 disabled:opacity-40 disabled:cursor-not-allowed"
+          disabled={sending || savingDraft}
+          className="inline-flex items-center gap-2 text-[12.5px] text-bone/55 hover:text-bone transition-colors duration-300 disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <span className="w-7 h-7 rounded-full border border-white/[0.06] bg-white/[0.02] flex items-center justify-center">
-            <X size={12} weight="bold" />
+            {savingDraft ? (
+              <ArrowsClockwise size={11} weight="light" className="animate-spin text-starlight/80" />
+            ) : (
+              <X size={12} weight="bold" />
+            )}
           </span>
-          <span>存为草稿</span>
+          <span>{savingDraft ? "保存中…" : "存为草稿"}</span>
         </button>
 
         <div className="flex items-center gap-3">
@@ -179,7 +186,7 @@ export function ComposeView({
             type="button"
             onClick={doSend}
             disabled={btnDisabled}
-            className="relative inline-flex items-center gap-2 h-9 px-5 rounded-full bg-bone text-void text-[13px] font-medium tracking-wide transition-all duration-300 hover:brightness-110 active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed"
+            className="relative inline-flex items-center gap-2 h-9 px-5 rounded-full bg-bone text-void text-[13px] font-medium tracking-wide transition-[transform,filter] duration-200 ease-out hover:brightness-110 active:scale-[0.97] active:duration-100 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {sending ? (
               <ArrowsClockwise size={14} weight="light" className="animate-spin" />
@@ -267,7 +274,7 @@ export function ComposeView({
 
         {/* 错误提示 */}
         {error && (
-          <div className="mt-6 flex items-start gap-2.5 px-3.5 py-3 rounded-xl border border-starlight/25 bg-starlight/[0.05]">
+          <div role="alert" className="mt-6 flex items-start gap-2.5 px-3.5 py-3 rounded-xl border border-starlight/25 bg-starlight/[0.05]">
             <Warning size={13} weight="light" className="text-starlight flex-shrink-0 mt-0.5" />
             <span className="text-[12.5px] text-bone/75 leading-[1.6] font-light">
               {error}
@@ -276,11 +283,21 @@ export function ComposeView({
         )}
 
         {draftError && (
-          <div className="mt-3 flex items-start gap-2.5 px-3.5 py-3 rounded-xl border border-white/[0.08] bg-white/[0.03]">
-            <Warning size={13} weight="light" className="text-bone/40 flex-shrink-0 mt-0.5" />
-            <span className="text-[12.5px] text-bone/55 leading-[1.6] font-light">
-              {draftError}
+          <div role="alert" className="mt-3 flex items-start justify-between gap-2.5 px-3.5 py-3 rounded-xl border border-white/[0.08] bg-white/[0.03]">
+            <span className="flex items-start gap-2.5">
+              <Warning size={13} weight="light" className="text-bone/40 flex-shrink-0 mt-0.5" />
+              <span className="text-[12.5px] text-bone/55 leading-[1.6] font-light">
+                {draftError}
+              </span>
             </span>
+            <button
+              type="button"
+              onClick={() => setDraftError(null)}
+              aria-label="关闭提示"
+              className="text-bone/30 hover:text-bone transition-colors duration-200 flex-shrink-0"
+            >
+              <X size={11} weight="bold" />
+            </button>
           </div>
         )}
 

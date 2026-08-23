@@ -66,9 +66,9 @@ export function LoginForm() {
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 24, scale: 0.99 }}
+      initial={{ opacity: 0, y: 16, scale: 0.99 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
       className="relative w-full max-w-[440px]"
     >
       <div
@@ -183,10 +183,11 @@ export function LoginForm() {
             <AnimatePresence>
               {error && (
                 <motion.div
+                  role="alert"
                   initial={{ opacity: 0, y: -4 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0 }}
-                  transition={{ duration: 0.3 }}
+                  transition={{ duration: 0.25 }}
                   className="flex items-start gap-2.5 px-3.5 py-3 rounded-xl border border-starlight/25 bg-starlight/[0.05]"
                 >
                   <Warning
@@ -281,6 +282,8 @@ function UsernameField({
   }, [open, setOpen])
 
   const current = domains.find((d) => d.value === domain) ?? domains[0]
+  // 单域名时无需下拉：渲染为静态后缀，省去一次无意义的展开交互
+  const multiple = domains.length > 1
 
   return (
     <div>
@@ -290,7 +293,7 @@ function UsernameField({
       <div
         ref={wrapRef}
         data-domain-picker
-        className="group relative flex items-stretch h-12 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/40 focus-within:bg-white/[0.04] transition-all duration-500 overflow-visible"
+        className="group relative flex items-stretch h-12 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/40 focus-within:bg-white/[0.04] transition-[border-color,background-color] duration-300 overflow-visible"
       >
         <input
           id={fieldId}
@@ -304,26 +307,33 @@ function UsernameField({
 
         <div className="self-stretch w-px bg-white/[0.08] my-2" />
 
-        <button
-          type="button"
-          onClick={() => setOpen(!open)}
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          className="relative inline-flex items-center gap-2 pl-3.5 pr-4 text-[13px] text-bone/75 hover:text-bone transition-colors duration-500 rounded-r-xl"
-        >
-          <span className="text-bone/40 text-[12px]">@</span>
-          <span className="tracking-wide whitespace-nowrap">{current.value}</span>
-          <CaretDown
-            size={10}
-            weight="bold"
-            className={`text-bone/40 transition-transform duration-500 ${
-              open ? "rotate-180 text-starlight" : ""
-            }`}
-          />
-        </button>
+        {multiple ? (
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            className="relative inline-flex items-center gap-2 pl-3.5 pr-4 text-[13px] text-bone/75 hover:text-bone transition-colors duration-300 rounded-r-xl"
+          >
+            <span className="text-bone/40 text-[12px]">@</span>
+            <span className="tracking-wide whitespace-nowrap">{current.value}</span>
+            <CaretDown
+              size={10}
+              weight="bold"
+              className={`text-bone/40 transition-transform duration-300 ${
+                open ? "rotate-180 text-starlight" : ""
+              }`}
+            />
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-2 pl-3.5 pr-4 text-[13px] text-bone/75 select-none rounded-r-xl">
+            <span className="text-bone/40 text-[12px]">@</span>
+            <span className="tracking-wide whitespace-nowrap">{current.value}</span>
+          </span>
+        )}
 
         <AnimatePresence>
-          {open && (
+          {multiple && open && (
             <motion.ul
               role="listbox"
               initial={{ opacity: 0, y: -8, scale: 0.98 }}
@@ -394,7 +404,7 @@ function PasswordField({
       <label htmlFor={fieldId} className="block text-mono-cosmic text-bone/40 mb-2.5">
         IMAP 授权码（首次登录）/ Webmail 密码（之后）
       </label>
-      <div className={`group relative h-12 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/40 focus-within:bg-white/[0.04] transition-all duration-500 ${disabled ? "opacity-60" : ""}`}>
+      <div className={`group relative h-12 rounded-xl border border-white/[0.08] bg-white/[0.02] focus-within:border-starlight/40 focus-within:bg-white/[0.04] transition-[border-color,background-color,opacity] duration-300 ${disabled ? "opacity-60" : ""}`}>
         <Lock
           size={14}
           weight="light"

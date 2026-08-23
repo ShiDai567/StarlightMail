@@ -39,6 +39,13 @@
     overflow-x: hidden;
   }
 
+  /* 锚点平滑滚动：仅在用户接受运动时启用 */
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
   body {
     background:
       radial-gradient(ellipse 80% 60% at 20% 0%, rgba(184, 168, 217, 0.08) 0%, transparent 50%),
@@ -234,12 +241,18 @@
   mix-blend-mode: overlay;
 }
 
-/* Reduced motion overrides */
+/* Reduced motion overrides
+ * 减弱运动 ≠ 零动画：位移类（transform/animation）瞬时完成，
+ * 但保留 opacity / 颜色类过渡，维持状态变化的可感知性 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-property: opacity, color, background-color, border-color, text-decoration-color, fill, stroke !important;
+    transition-duration: 0.2s !important;
+  }
+  html {
+    scroll-behavior: auto !important;
   }
   .nebula-blob {
     animation: none !important;

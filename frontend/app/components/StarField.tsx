@@ -12,7 +12,14 @@ interface Star {
   drift: number
 }
 
-export function StarField({ density = 120 }: { density?: number }) {
+export function StarField({
+  density = 120,
+  twinkle = true,
+}: {
+  density?: number
+  /** false 时只绘制一帧静态星空（用于 /mail 等工具视图，省下持续 rAF 开销） */
+  twinkle?: boolean
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animationRef = useRef<number>(0)
   const starsRef = useRef<Star[]>([])
@@ -55,31 +62,8 @@ export function StarField({ density = 120 }: { density?: number }) {
     resize()
     seedStars()
 
-    const handleResize = () => {
-      resize()
-      seedStars()
-    }
-    window.addEventListener("resize", handleResize)
-
-    if (prefersReducedMotion) {
+    const drawFrame = (elapsed: number) => {
       ctx.clearRect(0, 0, width, height)
-      for (const s of starsRef.current) {
-        const alpha = s.baseAlpha * 0.6
-        ctx.beginPath()
-        ctx.arc(s.x * width, s.y * height, s.size, 0, Math.PI * 2)
-        ctx.fillStyle = `rgba(240, 237, 229, ${alpha})`
-        ctx.fill()
-      }
-      return () => {
-        window.removeEventListener("resize", handleResize)
-      }
-    }
-
-    const start = performance.now()
-    const render = (t: number) => {
-      const elapsed = (t - start) / 1000
-      ctx.clearRect(0, 0, width, height)
-
       for (const s of starsRef.current) {
         const twinkle = (Math.sin(elapsed * s.twinkleSpeed + s.phase) + 1) / 2
         const alpha = s.baseAlpha * (0.4 + 0.6 * twinkle)
@@ -107,7 +91,28 @@ export function StarField({ density = 120 }: { density?: number }) {
         ctx.fillStyle = `rgba(240, 237, 229, ${alpha})`
         ctx.fill()
       }
+    }
 
+    const handleResize = () => {
+      resize()
+      seedStars()
+      if (!twinkle || prefersReducedMotion) {
+        // 静态模式：尺寸变化后重绘一帧
+        drawFrame(0)
+      }
+    }
+    window.addEventListener("resize", handleResize)
+
+    if (prefersReducedMotion || !twinkle) {
+      drawFrame(0)
+      return () => {
+        window.removeEventListener("resize", handleResize)
+      }
+    }
+
+    const start = performance.now()
+    const render = (t: number) => {
+      drawFrame((t - start) / 1000)
       animationRef.current = requestAnimationFrame(render)
     }
 
@@ -117,7 +122,7 @@ export function StarField({ density = 120 }: { density?: number }) {
       cancelAnimationFrame(animationRef.current)
       window.removeEventListener("resize", handleResize)
     }
-  }, [density])
+  }, [density, twinkle])
 
   return (
     <canvas
