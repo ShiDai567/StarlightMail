@@ -30,8 +30,10 @@ from email.header import decode_header
 from email.message import Message
 from email.parser import BytesParser
 from email.utils import parsedate_to_datetime, parseaddr
+from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone as dj_tz
 
@@ -379,6 +381,143 @@ class IMAPMailService:
             Attachment.objects.filter(email=email_obj).order_by("filename")
         )
         return email_obj, content, attachments
+
+    # ── 入口：附件下载（磁盘未命中时回源 IMAP） ──────────────────
+
+    @staticmethod
+    def fetch_attachment(
+        user: User,
+        password: str,
+        email_id: int,
+        attachment_id: int,
+    ) -> Optional[bytes]:
+        """
+        获取附件二进制内容，找不到返回 None。
+
+        顺序：
+          1. 本地磁盘（MEDIA_ROOT/<storage_path>）
+          2. 回源 IMAP：重新拉取整封邮件（BODY.PEEK[]，不改变已读状态），
+             按与 _extract_attachments 一致的规则匹配部件
+          3. 命中后顺手落盘，后续下载直接走本地
+        """
+        try:
+            email_obj = Email.objects.select_related("folder").get(
+                pk=email_id, user=user,
+            )
+            att = Attachment.objects.get(pk=attachment_id, email=email_obj)
+        except (Email.DoesNotExist, Attachment.DoesNotExist):
+            return None
+
+        # 1) 本地文件
+        local = IMAPMailService._attachment_disk_path(att.storage_path)
+        if local is not None:
+            try:
+                if local.exists():
+                    return local.read_bytes()
+            except OSError as e:
+                logger.warning("Read attachment %s failed: %s", att.id, e)
+
+        # 2) 回源 IMAP
+        folder = email_obj.folder
+        if not folder or not folder.path:
+            return None
+        conn = None
+        try:
+            conn = IMAPConnectionPool.get_connection(user.email_address, password)
+            status, _ = conn.select(folder.path)
+            if status != "OK":
+                return None
+            status, data = conn.uid("FETCH", str(email_obj.msg_uid), "(BODY.PEEK[])")
+            if status != "OK" or not data or not data[0]:
+                return None
+            raw_email = data[0][1]
+            msg = BytesParser().parsebytes(raw_email)
+
+            payload = IMAPMailService._find_attachment_payload(msg, att)
+            if payload is None:
+                logger.info(
+                    "Attachment %s not found in remote message uid=%s",
+                    att.id, email_obj.msg_uid,
+                )
+                return None
+
+            # 3) 落盘缓存
+            IMAPMailService._persist_attachment(att, payload)
+            return payload
+        except Exception as e:
+            logger.warning("Fetch attachment %s from IMAP failed: %s", att.id, e)
+            return None
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                IMAPConnectionPool.close_connection(user.email_address)
+
+    @staticmethod
+    def _attachment_disk_path(storage_path: Optional[str]):
+        """
+        解析附件的本地绝对路径。
+        为空或越出 MEDIA_ROOT（防路径穿越，storage_path 里含用户可控的文件名）
+        返回 None。
+        """
+        if not storage_path:
+            return None
+        base = Path(settings.MEDIA_ROOT).resolve()
+        target = (base / storage_path).resolve()
+        try:
+            target.relative_to(base)
+        except ValueError:
+            logger.warning("Attachment path escapes MEDIA_ROOT: %s", storage_path)
+            return None
+        return target
+
+    @staticmethod
+    def _persist_attachment(att: Attachment, payload: bytes) -> None:
+        """把回源拿到的附件写入本地磁盘（失败仅告警，不影响本次响应）。"""
+        target = IMAPMailService._attachment_disk_path(att.storage_path)
+        if target is None:
+            return
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
+        except OSError as e:
+            logger.warning("Persist attachment %s failed: %s", att.id, e)
+
+    @staticmethod
+    def _find_attachment_payload(msg: Message, att: Attachment) -> Optional[bytes]:
+        """
+        在已解析邮件中定位附件部件。
+        匹配规则与 _extract_attachments 的识别逻辑保持一致：
+          - 有 Content-ID 时按其精确匹配（内嵌图片场景）
+          - 否则按解码后的文件名匹配
+        """
+        if not msg.is_multipart():
+            return None
+        for part in msg.walk():
+            disp = (part.get("Content-Disposition") or "").lower()
+            ctype = part.get_content_type()
+            filename = part.get_filename()
+            content_id = (part.get("Content-ID") or "").strip("<>") or None
+
+            is_attachment = "attachment" in disp or (
+                filename and "inline" not in disp
+            )
+            is_inline_image = (
+                "inline" in disp and filename and ctype.startswith("image/")
+            )
+            if not (is_attachment or is_inline_image):
+                continue
+            payload = part.get_payload(decode=True)
+            if payload is None:
+                continue
+            if att.content_id:
+                if content_id == att.content_id:
+                    return payload
+            elif filename and _decode_mime_header(filename) == att.filename:
+                return payload
+        return None
 
     # ── 文件夹探测 ───────────────────────────────────────────────
 
@@ -780,24 +919,20 @@ class IMAPMailService:
                 payload = part.get_payload(decode=True)
                 if payload is None:
                     continue
-                charset = part.get_content_charset() or "utf-8"
-                try:
-                    decoded = payload.decode(charset, errors="replace")
-                except (LookupError, UnicodeDecodeError):
-                    decoded = payload.decode("utf-8", errors="replace")
+                # 声明 charset 解不出来时按 utf-8/gb18030/big5 顺序回退
+                decoded = _decode_bytes_best_effort(payload, part.get_content_charset())
                 if ctype == "text/html" and not html:
-                    html = decoded
+                    html = sanitize_email_html(decoded)
                 elif ctype == "text/plain" and not text:
                     text = decoded
         else:
             payload = msg.get_payload(decode=True)
-            charset = msg.get_content_charset() or "utf-8"
-            try:
-                decoded = payload.decode(charset, errors="replace") if payload else ""
-            except (LookupError, UnicodeDecodeError):
-                decoded = payload.decode("utf-8", errors="replace") if payload else ""
+            if payload:
+                decoded = _decode_bytes_best_effort(payload, msg.get_content_charset())
+            else:
+                decoded = ""
             if (msg.get_content_type() or "").startswith("text/html"):
-                html = decoded
+                html = sanitize_email_html(decoded)
             else:
                 text = decoded
         return html, text
@@ -1036,20 +1171,128 @@ class IMAPMailService:
 # 工具
 # ---------------------------------------------------------------------------
 
+# 邮件头 / 正文字节流的解码回退序列：先信声明的 charset，再按常见中文编码兜底
+_CHARSET_ALIASES = {
+    "gb2312": "gb18030",
+    "gbk": "gb18030",
+}
+_FALLBACK_CHARSETS = ("utf-8", "gb18030", "big5", "cp949", "latin-1")
+
+
+# ---------------------------------------------------------------------------
+# HTML 邮件正文的入库级清洗
+# ---------------------------------------------------------------------------
+
+# <script> 成对标签或自闭合/残留开标签
+_SCRIPT_TAG_RE = re.compile(
+    r"<script\b[^>]*>[\s\S]*?</script\s*>|<script\b[^>]*/?>",
+    re.IGNORECASE,
+)
+# on* 事件属性：onclick="…" / onload='…' / onerror=alert(1)
+_EVENT_ATTR_RE = re.compile(
+    r"\son[a-zA-Z]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)",
+    re.IGNORECASE,
+)
+# javascript: / vbscript: 伪协议链接
+_JS_PROTO_RE = re.compile(
+    r"(\shref\s*=\s*|\ssrc\s*=\s*)(\"|')?\s*(?:javascript|vbscript)\s*:",
+    re.IGNORECASE,
+)
+
+
+def sanitize_email_html(html: str) -> str:
+    """
+    入库级清洗（纵深防御第一层）：
+      - 移除 <script> 块与残留开标签
+      - 移除 on* 内联事件属性
+      - 中和 javascript:/vbscript: 伪协议
+    渲染侧另有 DOMPurify + iframe 沙箱双保险；这里保证 API 的任何消费方
+    （以及被 DOMPurify 规则遗漏的边角）拿到的都是无脚本 HTML。
+    """
+    if not html:
+        return html
+    cleaned = _SCRIPT_TAG_RE.sub("", html)
+    cleaned = _EVENT_ATTR_RE.sub("", cleaned)
+    cleaned = _JS_PROTO_RE.sub(lambda m: f"{m.group(1)}=#", cleaned)
+    return cleaned
+
+
+def _decode_bytes_best_effort(data: bytes, charset: Optional[str] = None) -> str:
+    """
+    多编码候选的字节流解码。
+    - 声明的 charset 不认识或解不出来时，依次回退 utf-8 / gb18030 / big5 …
+    - 全部失败才用 utf-8 + replace 兜底（此时已尽力保留可读性）
+    """
+    tried: list = []
+    if charset:
+        cs = charset.strip().strip("'\"").lower()
+        cs = _CHARSET_ALIASES.get(cs, cs)
+        if cs and cs not in ("unknown-8bit", "unknown8bit", "x-unknown"):
+            tried.append(cs)
+    for cand in _FALLBACK_CHARSETS:
+        if cand not in tried:
+            tried.append(cand)
+    for cs in tried:
+        try:
+            return data.decode(cs)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+def _has_surrogates(s: str) -> bool:
+    """compat32 解析器对原始 8-bit 头使用 surrogateescape，检测这类残留。"""
+    return any("\udc80" <= ch <= "\udcff" for ch in s)
+
+
+def _recover_surrogates(s: str, charset: Optional[str]) -> Optional[str]:
+    """把 surrogateescape 字符串还原为原始字节并正确解码；失败返回 None。"""
+    try:
+        raw = s.encode("ascii", "surrogateescape")
+    except UnicodeEncodeError:
+        # 已混入真实非 ASCII 字符，无法整体还原
+        return None
+    return _decode_bytes_best_effort(raw, charset)
+
+
 def _decode_mime_header(value: Optional[str]) -> str:
+    """
+    解码 MIME 编码头（RFC 2047），兼容三类现实情况：
+      1. 标准编码词：=?utf-8?B?...?= / =?gbk?B?...?= 等
+      2. 未编码的原始 8-bit 头（部分国内服务商违反 RFC 直接写 UTF-8/GBK 字节）
+         —— compat32 解析后是带 surrogate 的字符串，这里还原字节再解码
+      3. 声明了错误 / 未知 charset 的编码词 —— 走多编码回退
+    """
     if not value:
         return ""
     try:
         parts = decode_header(value)
-        chunks = []
+    except Exception:
+        parts = None
+
+    chunks: list = []
+    if parts is not None:
         for content, charset in parts:
             if isinstance(content, bytes):
-                chunks.append(content.decode(charset or "utf-8", errors="replace"))
+                chunks.append(_decode_bytes_best_effort(content, charset))
+            elif _has_surrogates(content):
+                recovered = _recover_surrogates(content, charset)
+                chunks.append(recovered if recovered is not None else content)
             else:
                 chunks.append(content)
-        return "".join(chunks)
-    except Exception:
-        return str(value)
+
+        result = "".join(chunks)
+        # 整体仍残留 surrogate（混合了无法还原的内容）时做一次清洗，
+        # 避免 Django / PostgreSQL 因非法代理对直接报错
+        if _has_surrogates(result):
+            result = result.encode("utf-8", "replace").decode("utf-8")
+        return result
+
+    # decode_header 自身失败：尝试把整个值当原始字节恢复
+    recovered = _recover_surrogates(value, None)
+    if recovered is not None:
+        return recovered
+    return str(value)
 
 
 def _parseaddr_with_name(raw: str) -> Tuple[str, str]:

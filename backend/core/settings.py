@@ -59,6 +59,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # 尾斜杠兼容：无论路由定义带不带 /，前端怎么请求都能命中
+    "core.middleware.OptionalSlashMiddleware",
 ]
 
 ROOT_URLCONF = "core.urls"

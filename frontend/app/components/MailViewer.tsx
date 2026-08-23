@@ -316,6 +316,10 @@ function ModeButton({
  * - 用 srcdoc 将邮件 HTML 放入独立 iframe，避免标签冲突和样式泄漏
  * - 自动注入深色主题基础样式，确保邮件在深色背景下可读
  * - 根据内容高度自动调整 iframe 高度
+ *
+ * 安全说明：sandbox="allow-same-origin" 仅放开父页面读取文档以测量高度，
+ * 脚本（allow-scripts）与表单（allow-forms）仍然被禁用——邮件内容无法执行
+ * JS，也就无法触碰父页面的 localStorage / Cookie，这是 webmail 的标准做法。
  */
 function HtmlBody({ html }: { html: string }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -326,9 +330,23 @@ function HtmlBody({ html }: { html: string }) {
     try {
       const doc = iframe.contentDocument
       if (doc && doc.body) {
-        iframe.style.height = doc.body.scrollHeight + "px"
+        const h = Math.max(
+          doc.body.scrollHeight,
+          doc.documentElement?.scrollHeight ?? 0,
+        )
+        if (h > 0) {
+          // 测量成功：精确自适应高度
+          iframe.style.overflow = "hidden"
+          iframe.style.height = `${h}px`
+          return
+        }
       }
-    } catch {}
+    } catch {
+      // 沙箱策略导致不可访问时走下方兜底
+    }
+    // 兜底：给固定可视高度 + 内部滚动，保证内容永远可见而非空白
+    iframe.style.height = "480px"
+    iframe.style.overflow = "auto"
   }, [])
 
   useEffect(() => {
@@ -355,7 +373,7 @@ function HtmlBody({ html }: { html: string }) {
     <iframe
       ref={iframeRef}
       srcDoc={html}
-      sandbox=""
+      sandbox="allow-same-origin"
       className="w-full border-0"
       style={{ height: 0, overflow: "hidden" }}
       title="邮件正文"

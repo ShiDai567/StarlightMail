@@ -28,6 +28,11 @@ class OptionalSlashMiddleware:
         if response.status_code != 404:
             return response
 
+        # 只重试一次，避免两种路径都 404 时在自身之间来回递归
+        if getattr(request, "_slash_retry_done", False):
+            return response
+        request._slash_retry_done = True
+
         path = request.path
         if not path or path == "/":
             return response

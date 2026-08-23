@@ -96,6 +96,19 @@ interface RequestOptions {
   headers?: Record<string, string>
 }
 
+/**
+ * 后端 Django 路由约定带尾斜杠（APPEND_SLASH 对 POST 不生效，
+ * 缺斜杠的 POST 会直接 404），这里统一在路径末尾补 "/"。
+ * 后端同时配有 OptionalSlashMiddleware，两种形式都能命中。
+ */
+function ensureTrailingSlash(p: string): string {
+  if (p.endsWith("/")) return p
+  const lastSegment = p.slice(p.lastIndexOf("/") + 1)
+  // 最后一段形似文件名（含 "."，如 .well-known）时保持原样
+  if (lastSegment.includes(".")) return p
+  return `${p}/`
+}
+
 function buildUrl(base: string, path: string, query?: RequestOptions["query"]): string {
   const cleanPath = path.startsWith("/") ? path : `/${path}`
 
@@ -110,10 +123,10 @@ function buildUrl(base: string, path: string, query?: RequestOptions["query"]): 
       }
       qs = params.toString()
     }
-    return `${base.replace(/\/$/, "")}${cleanPath}${qs ? `?${qs}` : ""}`
+    return `${base.replace(/\/$/, "")}${ensureTrailingSlash(cleanPath)}${qs ? `?${qs}` : ""}`
   }
 
-  const url = path.startsWith("http") ? new URL(path) : new URL(base + cleanPath)
+  const url = path.startsWith("http") ? new URL(path) : new URL(base + ensureTrailingSlash(cleanPath))
   if (query) {
     for (const [k, v] of Object.entries(query)) {
       if (v === undefined || v === null) continue

@@ -151,7 +151,13 @@ class TestEmailContentView:
 
 class TestAttachmentDownloadView:
 
-    def test_attachment_download(self, client, test_user, user_session, sample_inbox_mails):
+    def test_attachment_download(self, client, test_user, user_session, sample_inbox_mails, settings, tmp_path):
+        # 磁盘命中路径：MEDIA_ROOT 指向临时目录并写入真实文件
+        settings.MEDIA_ROOT = str(tmp_path)
+        target = tmp_path / "mail" / "1"
+        target.mkdir(parents=True)
+        (target / "test.pdf").write_bytes(b"%PDF-1.4 test-bytes")
+
         email_obj = sample_inbox_mails[0]
         att = Attachment.objects.create(
             email=email_obj,
@@ -165,8 +171,32 @@ class TestAttachmentDownloadView:
             **_auth(user_session),
         )
         assert resp.status_code == 200
-        data = json.loads(resp.content)
-        assert data["filename"] == "test.pdf"
+        # 磁盘命中走 FileResponse（流式）
+        assert b"".join(resp.streaming_content) == b"%PDF-1.4 test-bytes"
+        assert "attachment" in resp["Content-Disposition"]
+        assert "test.pdf" in resp["Content-Disposition"]
+
+    def test_attachment_imap_fallback(self, client, test_user, user_session, sample_inbox_mails, settings, tmp_path):
+        # 磁盘未命中 → 回源 IMAP 兜底（mock 掉真实 IMAP 调用）
+        settings.MEDIA_ROOT = str(tmp_path)
+        email_obj = sample_inbox_mails[0]
+        att = Attachment.objects.create(
+            email=email_obj,
+            filename="remote.zip",
+            content_type="application/zip",
+            file_size=8,
+            storage_path=f"mail/{email_obj.user_id}/{email_obj.id}/fake-remote.zip",
+        )
+        with patch.object(
+            IMAPMailService, "fetch_attachment", return_value=b"IMAPDATA"
+        ) as mocked:
+            resp = client.get(
+                f"/api/v1/mail/emails/{email_obj.id}/attachments/{att.id}",
+                **_auth(user_session),
+            )
+        assert mocked.called
+        assert resp.status_code == 200
+        assert resp.content == b"IMAPDATA"
 
     def test_attachment_not_found(self, client, user_session):
         resp = client.get(
