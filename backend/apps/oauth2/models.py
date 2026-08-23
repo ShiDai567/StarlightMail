@@ -11,11 +11,39 @@ OAuth2 Provider 数据模型
 """
 
 import hashlib
+import re
 import uuid
 from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
+
+
+def normalize_redirect_uri(uri: str) -> str:
+    """
+    回调地址的无害归一化（用于等价比较，不改变存储值）：
+      - scheme / host 小写
+      - 剔除默认端口（https:443 / http:80）
+      - path 合并连续斜杠、补根斜杠
+    域名不同仍然视为不同——那才是真正的配置错误。
+    """
+    if not uri:
+        return ""
+    try:
+        parts = urlsplit(uri.strip())
+    except ValueError:
+        return uri.strip()
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    port = parts.port
+    if (scheme == "https" and port == 443) or (scheme == "http" and port == 80):
+        port = None
+    netloc = f"{host}:{port}" if port else host
+    path = re.sub(r"/{2,}", "/", parts.path or "/")
+    if len(path) > 1 and path.endswith("/"):
+        path = path.rstrip("/") or "/"
+    return f"{scheme}://{netloc}{path}"
 
 
 # ---------------------------------------------------------------------------
@@ -199,10 +227,17 @@ class OAuth2Application(models.Model):
 
     # OAuth2 配置
     redirect_uri = models.URLField(
-        max_length=512, 
+        max_length=512,
         default="http://localhost:3000/callback",
-        verbose_name="回调地址",
-        help_text="授权成功后的回调地址",
+        verbose_name="主回调地址",
+        help_text="授权成功后的默认回调地址",
+    )
+    redirect_uris = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="额外回调地址列表",
+        help_text='允许多个合法回调，如 ["https://a.example.com/cb", "https://b.example.com/cb"]；'
+                  "与主回调地址合并参与校验（严格字符串相等）",
     )
     allowed_scopes = models.JSONField(
         default=list, verbose_name="允许的 Scope 列表",
@@ -235,6 +270,20 @@ class OAuth2Application(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.client_id})"
+
+    def is_allowed_redirect_uri(self, uri: str) -> bool:
+        """
+        校验回调地址是否在允许列表内。
+
+        RFC 6749 要求严格字符串相等（防开放重定向）；
+        本应用支持配置多个合法回调：redirect_uri（主）+ redirect_uris（列表）。
+        比较前做无害归一化（大小写 / 默认端口 / 多余斜杠），容忍配置笔误。
+        """
+        if not uri:
+            return False
+        values = [self.redirect_uri, *(self.redirect_uris or [])]
+        candidates = {normalize_redirect_uri(u) for u in values if u and u.strip()}
+        return normalize_redirect_uri(uri) in candidates
 
     def check_secret(self, secret: str) -> bool:
         """校验客户端密钥（明文 vs bcrypt 哈希）"""

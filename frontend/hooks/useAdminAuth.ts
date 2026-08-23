@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { adminApi, type AdminMeResponse } from "@/lib/adminApi"
-import { ApiError } from "@/lib/api"
+import { ApiError, AUTH_EXPIRED_EVENT } from "@/lib/api"
 
 const TOKEN_KEY = "slm_admin_token"
 const COOKIE_NAME = "slm_admin_token"
@@ -87,7 +87,23 @@ export function useAdminAuth() {
       }
     }
     window.addEventListener("storage", onStorage)
-    return () => window.removeEventListener("storage", onStorage)
+
+    // 管理员 token 被后端判定失效（api.ts 统一出口广播）：同步清空 React 状态
+    const onExpired = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { authType?: string } | undefined
+      if (!detail || detail.authType !== "admin") return
+      clearState()
+      setToken(null)
+      setUsername(null)
+      setNickname(null)
+      setIsActive(false)
+    }
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired)
+
+    return () => {
+      window.removeEventListener("storage", onStorage)
+      window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
+    }
   }, [])
 
   const login = useCallback(async (user: string, password: string) => {

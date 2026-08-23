@@ -463,6 +463,30 @@ class AdminUserUpdateView(View):
 # GET /api/v1/admin/oauth-apps
 # ---------------------------------------------------------------------------
 
+def _normalize_redirect_uris(value) -> list:
+    """把前端传入的回调地址列表清洗为去重、去空白的字符串列表。
+
+    容忍从日志/文档整行复制的常见杂质：首尾引号、逗号。
+    """
+    if isinstance(value, str):
+        value = [line for line in value.splitlines()]
+    if not isinstance(value, list):
+        return []
+    cleaned: list = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        uri = item.strip()
+        # 剥掉首尾成对出现的引号与逗号（可能多层嵌套，循环两次）
+        for _ in range(2):
+            if len(uri) >= 2 and uri[0] == uri[-1] and uri[0] in "'\"`":
+                uri = uri[1:-1].strip()
+            uri = uri.rstrip(",").strip()
+        if uri and uri not in cleaned:
+            cleaned.append(uri)
+    return cleaned
+
+
 @method_decorator(csrf_exempt, name="dispatch")
 class AdminOAuthAppListView(View):
     """
@@ -489,6 +513,7 @@ class AdminOAuthAppListView(View):
                 "clientId": app.client_id,
                 "scopes": app.allowed_scopes,
                 "redirectUri": app.redirect_uri,
+                "redirectUris": app.redirect_uris,
                 "isActive": app.is_active,
                 "ownerId": app.owner_id,
                 "ownerEmail": app.owner.email_address if app.owner else None,
@@ -511,6 +536,7 @@ class AdminOAuthAppListView(View):
 
         name = body.get("name", "").strip()
         redirect_uri = body.get("redirectUri", "").strip()
+        redirect_uris = _normalize_redirect_uris(body.get("redirectUris"))
         scopes = body.get("scopes", [])
         description = body.get("description", "").strip()
 
@@ -529,6 +555,7 @@ class AdminOAuthAppListView(View):
             name=name,
             description=description,
             redirect_uri=redirect_uri,
+            redirect_uris=redirect_uris,
             allowed_scopes=scopes,
             client_secret=make_password(raw_secret),
             is_active=True,
@@ -543,6 +570,7 @@ class AdminOAuthAppListView(View):
                 "clientSecret": raw_secret,
                 "scopes": app.allowed_scopes,
                 "redirectUri": app.redirect_uri,
+                "redirectUris": app.redirect_uris,
                 "isActive": app.is_active,
                 "createdAt": app.created_at.isoformat(),
             }
@@ -575,11 +603,11 @@ class AdminOAuthAppDetailView(View):
                 "clientId": app.client_id,
                 "scopes": app.allowed_scopes,
                 "redirectUri": app.redirect_uri,
+                "redirectUris": app.redirect_uris,
                 "isActive": app.is_active,
                 "ownerId": app.owner_id,
                 "ownerEmail": app.owner.email_address if app.owner else None,
                 "createdAt": app.created_at.isoformat(),
-                "lastUsedAt": None,
             }
         })
 
@@ -610,6 +638,8 @@ class AdminOAuthAppDetailView(View):
             if not val:
                 return JsonResponse({"error": "回调地址不能为空"}, status=400)
             app.redirect_uri = val
+        if "redirectUris" in body:
+            app.redirect_uris = _normalize_redirect_uris(body["redirectUris"])
         if "scopes" in body:
             scopes = body["scopes"]
             if not isinstance(scopes, list) or len(scopes) == 0:
@@ -628,6 +658,7 @@ class AdminOAuthAppDetailView(View):
                 "clientId": app.client_id,
                 "scopes": app.allowed_scopes,
                 "redirectUri": app.redirect_uri,
+                "redirectUris": app.redirect_uris,
                 "isActive": app.is_active,
                 "ownerId": app.owner_id,
                 "ownerEmail": app.owner.email_address if app.owner else None,
@@ -728,8 +759,11 @@ class AdminStatsView(View):
             .order_by("day")
         )
         for row in user_daily:
+            if not row["day"]:
+                # 某些数据库/时区组合下 TruncDate 可能产生 NULL 分组，跳过避免前端 key 碰撞
+                continue
             users_by_day.append({
-                "date": row["day"].isoformat() if row["day"] else None,
+                "date": row["day"].isoformat(),
                 "count": row["count"],
             })
 
@@ -743,8 +777,10 @@ class AdminStatsView(View):
             .order_by("day")
         )
         for row in app_daily:
+            if not row["day"]:
+                continue
             oauth_apps_by_day.append({
-                "date": row["day"].isoformat() if row["day"] else None,
+                "date": row["day"].isoformat(),
                 "count": row["count"],
             })
 

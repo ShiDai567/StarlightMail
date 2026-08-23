@@ -17,6 +17,7 @@ import json
 import uuid
 import hashlib
 import datetime
+import logging
 from typing import Optional, Dict, List
 from django.http import JsonResponse, HttpResponse, HttpResponseRedirect
 from django.views import View
@@ -33,6 +34,8 @@ from apps.oauth2.models import (
     OAuth2AccessToken,
     OAuth2RefreshToken,
 )
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # 辅助函数：获取 OAuth 服务器基础 URL
@@ -268,12 +271,12 @@ class AuthorizeView(View):
                 "error_description": "Unknown client_id"
             }, status=400)
 
-        # 校验 redirect_uri
-        if redirect_uri and app.redirect_uri != redirect_uri:
+        # 校验 redirect_uri（主回调 + 额外回调列表）
+        if redirect_uri and not app.is_allowed_redirect_uri(redirect_uri):
             import logging
             logger = logging.getLogger("django")
             logger.warning(
-                f"OAuth redirect_uri mismatch: expected={app.redirect_uri}, got={redirect_uri}"
+                f"OAuth redirect_uri mismatch: expected={app.redirect_uri}, extra={app.redirect_uris}, got={redirect_uri}"
             )
             return JsonResponse({
                 "error": "invalid_request",
@@ -346,8 +349,8 @@ class AuthorizeView(View):
                 "error_description": "User must be authenticated to authorize"
             }, status=401)
 
-        # 校验 redirect_uri
-        if app.redirect_uri != redirect_uri:
+        # 校验 redirect_uri（主回调 + 额外回调列表）
+        if not app.is_allowed_redirect_uri(redirect_uri):
             return JsonResponse({
                 "error": "invalid_request",
                 "error_description": "redirect_uri mismatch"
@@ -461,8 +464,13 @@ class TokenView(View):
                 "error_description": "Invalid or expired authorization code"
             }, status=400)
 
-        # 校验 redirect_uri
-        if redirect_uri and auth_code.redirect_uri != redirect_uri:
+        # 校验 redirect_uri：与授权码签发时使用的地址做归一化等价比较
+        # （容忍尾斜杠/大小写/默认端口差异；域名不同仍拒绝）
+        if redirect_uri and not app.is_allowed_redirect_uri(redirect_uri):
+            logger.warning(
+                "OAuth token redirect_uri mismatch: stored=%r got=%r",
+                auth_code.redirect_uri, redirect_uri,
+            )
             return JsonResponse({
                 "error": "invalid_grant",
                 "error_description": "redirect_uri mismatch"
@@ -639,28 +647,89 @@ class UserInfoView(View):
         # 获取应用的字段映射配置
         field_mapping = token_obj.application.field_mapping or {}
 
-        # 默认字段映射
-        if not field_mapping:
-            field_mapping = {
-                "sub": "id",
-                "name": "display_name",
-                "email": "email",
-            }
+        # 本地用户可用字段白名单（不使用任意 getattr，杜绝脏映射导致 500）
+        user_fields = {
+            "id": str(user.id),
+            "sub": str(user.id),
+            "email": user.email_address or "",
+            "email_address": user.email_address or "",
+            "nickname": user.nickname or "",
+            "username": user.username or "",
+            "display_name": user.display_name or "",
+            "avatar_url": user.avatar_url or "",
+        }
 
-        # 构建用户信息
-        user_info: Dict[str, any] = {}
-
-        # 根据 scope 返回对应字段
         scope_list = token_obj.scope.split(" ") if token_obj.scope else []
 
-        if field_mapping.get("sub"):
-            user_info["sub"] = str(getattr(user, field_mapping["sub"], user.id))
+        def _resolve(mapping_value):
+            """
+            解析单条映射配置，返回用户字段值或 None。
+            支持：
+              - "nickname"                     简单字段名
+              - {"scope": "profile",
+                 "field": "nickname",
+                 "default": "x"}               带 scope 过滤/默认值的对象格式
+                                              （与 apply_field_mapping 的格式约定一致，
+                                               旧实现遇到该格式会直接 500）
+            """
+            default = None
+            if isinstance(mapping_value, dict):
+                required_scope = mapping_value.get("scope")
+                if required_scope and not any(
+                    s in scope_list for s in required_scope.split(" ")
+                ):
+                    return None
+                default = mapping_value.get("default")
+                mapping_value = mapping_value.get("field", "")
+            if not isinstance(mapping_value, str):
+                return None
+            value = user_fields.get(mapping_value)
+            return value if value else default
 
-        if "profile" in scope_list and field_mapping.get("name"):
-            user_info["name"] = getattr(user, field_mapping["name"], None)
+        # 默认映射 —— 对齐 accounts.User 的真实字段。
+        # 应用未配置 field_mapping 时使用。
+        effective = field_mapping if field_mapping else {
+            "sub": "id",
+            "name": "nickname",
+            "email": "email_address",
+        }
 
-        if "email" in scope_list and field_mapping.get("email"):
-            user_info["email"] = getattr(user, field_mapping["email"], None)
+        # 构建响应 —— 对齐 OIDC Core §5.1 标准 claims。
+        #
+        # 兼容性契约：NewAPI/new-api 的 oauth/oidc.go 解析以下字段——
+        #   sub / email / name / preferred_username / picture
+        # 且硬性要求 sub 与 email 同时非空，否则报「OIDC 获取用户信息为空」。
+        user_info: Dict[str, any] = {}
+
+        sub_value = _resolve(effective.get("sub")) or str(user.id)
+        # 同时输出 sub 与 id：NewAPI 自定义 OAuth 的 UserIdField 默认是 "sub"，
+        # 但也有按 GitHub 风格配成 "id" 的——双字段确保任何配置都取得到
+        user_info["sub"] = sub_value
+        user_info["id"] = sub_value
+
+        # 邮箱：解析失败时回退到真实邮箱字段
+        email_value = _resolve(effective.get("email"))
+        if not email_value:
+            email_value = user_fields["email"]
+
+        # 昵称/显示名：解析失败时回退 display_name（昵称→邮箱），再退到用户名
+        name_value = _resolve(effective.get("name"))
+        if not name_value:
+            name_value = user_fields["display_name"] or user_fields["username"]
+
+        if "profile" in scope_list:
+            user_info["name"] = name_value
+            # preferred_username：NewAPI 用它作为第三方登录的候选用户名
+            user_info["preferred_username"] = user_fields["username"] or name_value
+            user_info["nickname"] = name_value
+            picture = user_fields.get("avatar_url")
+            if picture:
+                user_info["picture"] = picture
+
+        if "email" in scope_list:
+            user_info["email"] = email_value
+            # 本系统邮箱即登录凭证，视为已验证
+            user_info["email_verified"] = True
 
         # 添加 scope 信息
         user_info["scope"] = token_obj.scope

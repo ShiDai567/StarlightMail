@@ -47,6 +47,7 @@ export interface AdminOAuthApp {
   clientSecret?: string
   scopes: string[]
   redirectUri: string
+  redirectUris?: string[]
   ownerEmail: string
   createdAt: string
   lastUsedAt: string | null
@@ -139,7 +140,7 @@ export const adminApi = {
     return request<{ data: AdminOAuthApp[] }>("/admin/oauth-apps", { authType: "admin" })
   },
 
-  createOAuthApp(payload: { name: string; description?: string; redirectUri: string; scopes: string[] }) {
+  createOAuthApp(payload: { name: string; description?: string; redirectUri: string; redirectUris?: string[]; scopes: string[] }) {
     return request<{ data: AdminOAuthApp & { clientSecret: string } }>("/admin/oauth-apps", {
       method: "POST",
       body: payload,
@@ -151,7 +152,7 @@ export const adminApi = {
     return request<{ data: AdminOAuthApp }>(`/admin/oauth-apps/${id}`, { authType: "admin" })
   },
 
-  updateOAuthApp(id: string, payload: Partial<Pick<AdminOAuthApp, "name" | "description" | "redirectUri" | "scopes" | "isActive">>) {
+  updateOAuthApp(id: string, payload: Partial<Pick<AdminOAuthApp, "name" | "description" | "redirectUri" | "redirectUris" | "scopes" | "isActive">>) {
     return request<{ data: AdminOAuthApp }>(`/admin/oauth-apps/${id}`, {
       method: "PUT",
       body: payload,
@@ -174,6 +175,38 @@ export const adminApi = {
   },
 
   getSystemMetrics() {
-    return request<SystemMetrics>("/admin/stats", { authType: "admin" })
+    // 后端返回 { data: { users_by_status, users_by_day_last_30d, ... } }（snake_case），
+    // 这里统一归一化为前端 SystemMetrics 形状，并过滤空/缺日期的行。
+    return request<{ data: Record<string, unknown> }>("/admin/stats", {
+      authType: "admin",
+    }).then(({ data }) => {
+      const d = (data ?? {}) as Record<string, any>
+      const status = (d.users_by_status ?? d.usersByStatus ?? {}) as Record<string, number>
+      const pickDays = (key: string, camelKey: string): { date: string; count: number }[] => {
+        const raw = (d[key] ?? d[camelKey] ?? []) as { date?: string | null; count?: number }[]
+        const seen = new Set<string>()
+        const out: { date: string; count: number }[] = []
+        raw.forEach((row, idx) => {
+          const date = row?.date ? String(row.date) : `day-${idx}`
+          if (seen.has(date)) return
+          seen.add(date)
+          out.push({ date, count: Number(row?.count ?? 0) })
+        })
+        return out
+      }
+      return {
+        usersByStatus: {
+          pending: Number(status.pending ?? 0),
+          active: Number(status.active ?? 0),
+          disabled: Number(status.disabled ?? 0),
+        },
+        usersByDay: pickDays("users_by_day_last_30d", "usersByDay"),
+        oauthAppsByDay: pickDays("oauth_apps_by_day_last_30d", "oauthAppsByDay"),
+        activeSessionsCount: Number(d.active_sessions_count ?? d.activeSessionsCount ?? 0),
+        activeAdminSessionsCount: Number(
+          d.active_admin_sessions_count ?? d.activeAdminSessionsCount ?? 0
+        ),
+      } satisfies SystemMetrics
+    })
   },
 }

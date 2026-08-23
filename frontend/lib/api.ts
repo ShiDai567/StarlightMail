@@ -136,6 +136,62 @@ function buildUrl(base: string, path: string, query?: RequestOptions["query"]): 
   return url.toString()
 }
 
+// ---------------------------------------------------------------------------
+// 401 统一处理：清除凭证 + 广播失效事件 + 自动跳转登录
+// ---------------------------------------------------------------------------
+
+export const AUTH_EXPIRED_EVENT = "slm:unauthorized"
+
+/** 邮箱用户的伴随存储键（与 useAuth 保持一致） */
+const AUTH_COMPANION_KEYS = ["slm_email", "slm_token_exp", "slm_status", "slm_token"]
+
+let redirectingAt = 0
+
+function isOnAuthPage(): boolean {
+  if (typeof window === "undefined") return false
+  const p = window.location.pathname
+  return p.startsWith("/auth/")
+}
+
+/**
+ * token 被后端判定失效（401）时的统一出口：
+ *   1. 清除对应凭证与伴随状态
+ *   2. 广播 slm:unauthorized（useAuth/useAdminAuth 监听以同步 React 状态）
+ *   3. 不在登录页时，携带 redirect 参数跳转对应登录页（5s 去重防抖）
+ */
+function handleUnauthorized(authType: "mail" | "admin") {
+  if (authType === "admin") {
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem("slm_admin_token")
+      window.localStorage.removeItem("slm_admin_user")
+    }
+    removeCookie("slm_admin_token")
+  } else {
+    setToken(null)
+    if (typeof window !== "undefined") {
+      for (const k of AUTH_COMPANION_KEYS) window.localStorage.removeItem(k)
+    }
+  }
+
+  if (typeof window === "undefined") return
+  try {
+    window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT, { detail: { authType } }))
+  } catch {}
+
+  if (isOnAuthPage()) return
+  const now = Date.now()
+  if (now - redirectingAt < 5000) return
+  redirectingAt = now
+
+  const target =
+    authType === "admin" ? "/auth/admin-login" : "/auth/login"
+  const next = encodeURIComponent(
+    window.location.pathname + window.location.search
+  )
+  const reason = authType === "admin" ? "" : "&reason=expired"
+  window.location.assign(`${target}?redirect=${next}${reason}`)
+}
+
 export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
   const {
     method = "GET",
@@ -200,14 +256,8 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
     const code = mapStatusToCode(res.status, obj.error)
     const message = obj.message || obj.error_description || obj.error || `请求失败 (${res.status})`
     if (res.status === 401) {
-      if (authType === "admin") {
-        if (typeof window !== "undefined") {
-          window.localStorage.removeItem("slm_admin_token")
-          document.cookie = "slm_admin_token=; path=/; max-age=0; SameSite=Lax"
-        }
-      } else {
-        setToken(null)
-      }
+      // 统一出口：清凭证 + 广播失效事件 + 自动跳转登录（携带回跳地址）
+      handleUnauthorized(authType)
     }
     throw new ApiError(code, message, res.status, payload)
   }
@@ -262,6 +312,7 @@ export async function requestUpload<T = unknown>(
   const {
     base = "api",
     withAuth = true,
+    authType = "mail",
     timeoutMs = 30000,
     headers: extraHeaders,
   } = opts
@@ -313,7 +364,7 @@ export async function requestUpload<T = unknown>(
     const obj = (payload ?? {}) as { error?: string; message?: string; error_description?: string }
     const code = mapStatusToCode(res.status, obj.error)
     const message = obj.message || obj.error_description || obj.error || `请求失败 (${res.status})`
-    if (res.status === 401) setToken(null)
+    if (res.status === 401) handleUnauthorized(authType)
     throw new ApiError(code, message, res.status, payload)
   }
 

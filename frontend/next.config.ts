@@ -8,6 +8,21 @@ import path from "node:path"
 // 生产环境不设置 API_PROXY_TARGET，rewrites 不生效，nginx 直接反代 /api。
 const proxyTarget = process.env.API_PROXY_TARGET?.replace(/\/$/, "")
 
+// 后端 OAuth2 API 端点白名单。
+// /oauth 与 /oauth/consent 是前端自己的页面，绝不能代理到后端，
+// 因此这里不用 /oauth/:path* 通配，而是精确枚举 Django 侧路由。
+// 每个端点同时登记带/不带尾斜杠两种形式（前端 buildUrl 会补斜杠，
+// 外部直连则可能不带）。
+const OAUTH_API_ENDPOINTS = [
+  "authorize",
+  "token",
+  "userinfo",
+  "jwks",
+  "debug",
+  "debug/apps",
+  ".well-known/openid-configuration",
+]
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   eslint: {
@@ -20,7 +35,10 @@ const nextConfig: NextConfig = {
           return {
             beforeFiles: [
               { source: "/api/v1/:path*", destination: `${proxyTarget}/api/v1/:path*` },
-              { source: "/oauth/:path*", destination: `${proxyTarget}/oauth/:path*` },
+              ...OAUTH_API_ENDPOINTS.flatMap((p) => [
+                { source: `/oauth/${p}`, destination: `${proxyTarget}/oauth/${p}` },
+                { source: `/oauth/${p}/`, destination: `${proxyTarget}/oauth/${p}` },
+              ]),
             ],
             afterFiles: [],
             fallback: [],

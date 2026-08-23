@@ -183,6 +183,7 @@ export function AdminDashboard() {
         <AnimatePresence mode="wait">
           {error && !loading && (
             <motion.div
+              key="error-banner"
               initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
@@ -353,8 +354,8 @@ function OverviewTab({
                 </div>
                 <div className="text-bone/50 text-[12.5px] font-light mb-2">{app.ownerEmail}</div>
                 <div className="flex flex-wrap gap-1.5">
-                  {app.scopes.slice(0, 4).map((s) => (
-                    <span key={s} className="text-[10px] font-mono uppercase tracking-[0.16em] px-1.5 py-0.5 rounded border border-white/[0.06] bg-white/[0.02] text-bone/50">
+                  {app.scopes.slice(0, 4).map((s, i) => (
+                    <span key={`${s}-${i}`} className="text-[10px] font-mono uppercase tracking-[0.16em] px-1.5 py-0.5 rounded border border-white/[0.06] bg-white/[0.02] text-bone/50">
                       {SCOPE_LABELS[s]?.name.split(" · ")[0] ?? s}
                     </span>
                   ))}
@@ -812,8 +813,8 @@ function OAuthManagementCard({
         )}
 
         <div className="flex flex-wrap gap-1.5 mb-4">
-          {app.scopes.slice(0, 4).map((s) => (
-            <span key={s} className="text-[10px] font-mono uppercase tracking-[0.16em] px-1.5 py-0.5 rounded border border-white/[0.06] bg-white/[0.02] text-bone/50">
+          {app.scopes.slice(0, 4).map((s, i) => (
+            <span key={`${s}-${i}`} className="text-[10px] font-mono uppercase tracking-[0.16em] px-1.5 py-0.5 rounded border border-white/[0.06] bg-white/[0.02] text-bone/50">
               {SCOPE_LABELS[s]?.name.split(" · ")[0] ?? s}
             </span>
           ))}
@@ -980,6 +981,7 @@ function CreateOAuthAppForm({
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
   const [redirectUri, setRedirectUri] = useState("")
+  const [redirectUrisExtra, setRedirectUrisExtra] = useState("")
   const [scopes, setScopes] = useState<string[]>(["profile", "email"])
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -998,6 +1000,7 @@ function CreateOAuthAppForm({
         name: name.trim(),
         description: description.trim(),
         redirectUri: redirectUri.trim(),
+        redirectUris: redirectUrisExtra.split("\n").map((s) => s.trim()).filter(Boolean),
         scopes,
       })
       setCreated(res.data)
@@ -1097,6 +1100,16 @@ function CreateOAuthAppForm({
               placeholder="https://your-app.com/oauth/callback"
               className="w-full h-12 px-4 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[13.5px] text-bone placeholder:text-bone/30 focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500 font-mono"
             />
+            <label className="block text-mono-cosmic text-bone/40 mt-4 mb-2.5">
+              额外回调地址 · 可选，每行一个
+            </label>
+            <textarea
+              value={redirectUrisExtra}
+              onChange={(e) => setRedirectUrisExtra(e.target.value)}
+              rows={2}
+              placeholder={"https://mirror.example.com/oauth/callback\nhttps://backup.example.com/cb"}
+              className="w-full px-4 py-3 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[13px] text-bone placeholder:text-bone/30 focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500 font-mono leading-[1.7] resize-none"
+            />
           </div>
           <div className="md:col-span-2">
             <label className="block text-mono-cosmic text-bone/40 mb-2.5">描述</label>
@@ -1183,6 +1196,9 @@ function EditOAuthAppModal({
   const [name, setName] = useState(app.name)
   const [description, setDescription] = useState(app.description)
   const [redirectUri, setRedirectUri] = useState(app.redirectUri)
+  const [redirectUrisExtra, setRedirectUrisExtra] = useState(
+    (app.redirectUris ?? []).join("\n")
+  )
   const [scopes, setScopes] = useState<string[]>(app.scopes)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1199,6 +1215,7 @@ function EditOAuthAppModal({
         name: name.trim(),
         description: description.trim(),
         redirectUri: redirectUri.trim(),
+        redirectUris: redirectUrisExtra.split("\n").map((s) => s.trim()).filter(Boolean),
         scopes,
       })
       onSaved(res.data)
@@ -1264,6 +1281,16 @@ function EditOAuthAppModal({
                   value={redirectUri}
                   onChange={(e) => setRedirectUri(e.target.value)}
                   className="w-full h-11 px-4 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[13px] text-bone font-mono focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500"
+                />
+                <label className="block text-mono-cosmic text-bone/40 mt-4 mb-2">
+                  额外回调地址 · 可选，每行一个
+                </label>
+                <textarea
+                  value={redirectUrisExtra}
+                  onChange={(e) => setRedirectUrisExtra(e.target.value)}
+                  rows={2}
+                  placeholder={"https://mirror.example.com/oauth/callback"}
+                  className="w-full px-4 py-3 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[12.5px] text-bone placeholder:text-bone/30 font-mono focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500 leading-[1.7] resize-none"
                 />
               </div>
               <div>
@@ -1587,7 +1614,7 @@ function MiniBarChart({ data }: { data: { date: string; count: number }[] }) {
       {data.map((d, i) => {
         const pct = (d.count / max) * 100
         return (
-          <div key={d.date} className="flex-1 flex flex-col items-center gap-1">
+          <div key={`${d.date}-${i}`} className="flex-1 flex flex-col items-center gap-1">
             <div
               className="w-full rounded-t transition-all duration-500"
               style={{

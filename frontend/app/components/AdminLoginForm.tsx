@@ -3,10 +3,19 @@
 import { useState, type FormEvent } from "react"
 import { useRouter } from "next/navigation"
 import { motion, AnimatePresence } from "motion/react"
-import { Lock, Eye, EyeSlash, Shield, Warning, ArrowsClockwise } from "@phosphor-icons/react"
+import { Lock, Eye, EyeSlash, Shield, Warning, ArrowsClockwise, Info } from "@phosphor-icons/react"
 import { Button } from "./Button"
 import { useAdminAuth } from "@/hooks/useAdminAuth"
 import { ApiError } from "@/lib/api"
+
+// 默认管理员凭证来自 backend/data/config.yaml 的 admin_users 节，
+// 后端每次启动会自动同步。仅在开发构建中展示，生产包不含此信息。
+const DEV_ADMIN_HINT =
+  process.env.NODE_ENV !== "production" &&
+  process.env.NEXT_PUBLIC_APP_ENV !== "production"
+
+const DEFAULT_ADMIN_USERNAME = "admin"
+const DEFAULT_ADMIN_PASSWORD = "Starlight@2026"
 
 export function AdminLoginForm() {
   const router = useRouter()
@@ -50,9 +59,9 @@ export function AdminLoginForm() {
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 24, scale: 0.99 }}
+      initial={{ opacity: 0, y: 16, scale: 0.99 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
       className="relative w-full max-w-[440px]"
     >
       <div
@@ -188,6 +197,31 @@ export function AdminLoginForm() {
               {submitting ? "正在验明身份" : "登临星台 · 进入管理"}
             </Button>
           </form>
+
+          {DEV_ADMIN_HINT && (
+            <div className="mt-5 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3">
+              <div className="text-mono-cosmic text-bone/35 mb-2 flex items-center gap-1.5">
+                <Info size={11} weight="light" />
+                开发环境默认凭证 · config.yaml / admin_users
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-mono text-[12px] text-bone/55 tracking-wide">
+                  {DEFAULT_ADMIN_USERNAME} / {DEFAULT_ADMIN_PASSWORD}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsername(DEFAULT_ADMIN_USERNAME)
+                    setPassword(DEFAULT_ADMIN_PASSWORD)
+                    setError(null)
+                  }}
+                  className="flex-shrink-0 text-[11.5px] text-starlight/80 hover:text-starlight transition-colors duration-200"
+                >
+                  一键填入
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </motion.div>

@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { authApi } from "@/lib/mailApi"
-import { ApiError, getToken, setToken } from "@/lib/api"
+import { ApiError, AUTH_EXPIRED_EVENT, getToken, setToken } from "@/lib/api"
 
 export interface AuthState {
   token: string | null
@@ -65,7 +65,23 @@ export function useAuth() {
       }
     }
     window.addEventListener("storage", onStorage)
-    return () => window.removeEventListener("storage", onStorage)
+
+    // 后端判定 401 时（api.ts 统一出口广播）：同步清空 React 状态。
+    // 跳转由 api.ts 负责；在 /auth 页面等不跳转场景下，这里保证界面立即切回未登录。
+    const onExpired = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { authType?: string } | undefined
+      if (detail?.authType && detail.authType !== "mail") return
+      for (const k of ["slm_email", "slm_token_exp", "slm_status"]) {
+        window.localStorage.removeItem(k)
+      }
+      setState({ token: null, email: null, status: null, expiresAt: null })
+    }
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired)
+
+    return () => {
+      window.removeEventListener("storage", onStorage)
+      window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
+    }
   }, [])
 
   useEffect(() => {
@@ -80,8 +96,12 @@ export function useAuth() {
         window.localStorage.removeItem(EMAIL_KEY)
         window.localStorage.removeItem(EXP_KEY)
         window.localStorage.removeItem(STATUS_KEY)
+        window.sessionStorage.removeItem("slm_token")
         setState({ token: null, email: null, status: null, expiresAt: null })
-        window.location.assign(`/auth/login?reason=expired`)
+        const next = encodeURIComponent(
+          window.location.pathname + window.location.search
+        )
+        window.location.assign(`/auth/login?reason=expired&redirect=${next}`)
       }
     }
     check()
@@ -157,6 +177,7 @@ export function useAuth() {
     window.localStorage.removeItem(EMAIL_KEY)
     window.localStorage.removeItem(EXP_KEY)
     window.localStorage.removeItem(STATUS_KEY)
+    window.sessionStorage.removeItem("slm_token")
     window.sessionStorage.removeItem("slm_activation_token")
     window.sessionStorage.removeItem("slm_pending_email")
     setState({ token: null, email: null, status: null, expiresAt: null })
