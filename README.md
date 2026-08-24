@@ -26,6 +26,12 @@
   <img src="https://img.shields.io/badge/Docker-Ready-blue.svg" alt="Docker Ready" />
 </div>
 
+<p align="center">
+  <img src="doc/img/cover.png" alt="StarlightMail — 一封慢慢读的信 · 星空首屏预览" width="100%" style="border-radius:16px; max-width:960px; box-shadow:0 20px 60px rgba(0,0,0,0.45);" />
+  <br/>
+  <sub>首屏预览 — “一封慢慢读的信。” · 深邃星空 · 流体玻璃 · 慢投递</sub>
+</p>
+
 ---
 
 ## 功能特性
