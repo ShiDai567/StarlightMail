@@ -231,6 +231,14 @@ docker-compose down
 2. `backend/data/config.yaml` 中的邮件服务器配置
 3. `frontend/.env.production` 中的 API 地址
 
+### GitLab CI/CD 与 Pages
+
+仓库根目录的 `.gitlab-ci.yml` 会在合并请求和分支提交中运行前端 TypeScript/Next.js 构建检查及后端 pytest。默认分支在前端检查通过后，会另外生成静态站点并发布到 GitLab Pages；GitLab 项目需启用 Pages，并使用支持 GitLab CI 的 Runner。
+
+Pages 仅提供静态文件，不能运行 Django API、Next.js 服务端渲染或 `middleware.ts` 登录门禁。因此 Pages 构建会临时移开 middleware，静态站点适用于产品主页等公开页面；邮箱、登录和 OAuth 等依赖服务端/API 的功能需要把 Django 部署到独立 HTTPS 域名。静态构建时通过 GitLab CI/CD Variables 设置 `NEXT_PUBLIC_API_BASE_URL`、`NEXT_PUBLIC_OAUTH_BASE_URL` 和 `NEXT_PUBLIC_APP_URL`，并在 Django 中允许 Pages 域名的 CORS 请求。`NEXT_BASE_PATH` 会从 GitLab Pages URL 自动推导，支持项目 Pages URL。
+
+默认分支的 Pages URL 可在 **Deploy > Pages** 中查看。
+
 ---
 
 ## OAuth2 第三方接入指南

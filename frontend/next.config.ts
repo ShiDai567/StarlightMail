@@ -7,6 +7,8 @@ import path from "node:path"
 // 从根本上绕开 CORS（后端无需为 localhost:3000 配置 CORS_ALLOWED_ORIGINS）。
 // 生产环境不设置 API_PROXY_TARGET，rewrites 不生效，nginx 直接反代 /api。
 const proxyTarget = process.env.API_PROXY_TARGET?.replace(/\/$/, "")
+const isStaticExport = process.env.NEXT_OUTPUT === "export"
+const basePath = isStaticExport ? process.env.NEXT_BASE_PATH || "" : ""
 
 // 后端 OAuth2 API 端点白名单。
 // /oauth 与 /oauth/consent 是前端自己的页面，绝不能代理到后端，
@@ -25,6 +27,8 @@ const OAUTH_API_ENDPOINTS = [
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  ...(isStaticExport ? { output: "export" as const, trailingSlash: true } : {}),
+  ...(basePath ? { basePath } : {}),
   eslint: {
     ignoreDuringBuilds: true,
   },

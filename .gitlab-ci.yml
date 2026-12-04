@@ -1,0 +1,78 @@
+stages:
+  - test
+  - build
+  - deploy
+
+variables:
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+cache:
+  key:
+    files:
+      - frontend/package-lock.json
+      - backend/requirements.txt
+  paths:
+    - .npm/
+    - .cache/pip/
+
+frontend-check:
+  stage: test
+  image: node:22-alpine
+  script:
+    - cd frontend
+    - npm ci
+    - npx tsc --noEmit
+    - npm run build
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+
+backend-test:
+  stage: test
+  image: python:3.12-slim
+  script:
+    - cd backend
+    - python -m pip install --upgrade pip
+    - python -m pip install -r requirements.txt pytest pytest-django
+    - python -m pytest
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+
+pages-build:
+  stage: build
+  needs:
+    - frontend-check
+  image: node:22-alpine
+  script:
+    - cd frontend
+    - npm ci
+    # GitLab Pages hosts static files; middleware, API handlers, and SSR cannot run there.
+    # Temporarily exclude the auth middleware from this static-only build.
+    - mv middleware.ts middleware.ts.ci-disabled
+    - trap 'mv middleware.ts.ci-disabled middleware.ts' EXIT
+    - export NEXT_BASE_PATH="$(node -e 'const url = new URL(process.env.CI_PAGES_URL); process.stdout.write(url.pathname.replace(/\/$/, ""))')"
+    - NEXT_OUTPUT=export npm run build
+    - cd ..
+    - mkdir -p public
+    - cp -a frontend/out/. public/
+    - touch public/.nojekyll
+    # GitLab Pages uses this artifact to publish the site.
+  artifacts:
+    paths:
+      - public
+    expire_in: 1 week
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+pages:
+  stage: deploy
+  image: alpine:3.21
+  script:
+    - test -f public/index.html
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
