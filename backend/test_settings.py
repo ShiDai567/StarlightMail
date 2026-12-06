@@ -15,6 +15,11 @@ os.environ["STARLIGHT_CONFIG_PATH"] = str(
 
 from core.settings import *
 
+# API tests use Django's test client over HTTP. Keep production's HTTPS redirect
+# enabled in core.settings, but do not redirect test requests before they reach
+# the views.
+SECURE_SSL_REDIRECT = False
+
 # 覆盖数据库配置为 SQLite 内存模式
 DATABASES = {
     "default": {
