@@ -43,6 +43,7 @@ from apps.mail.models import (
     Email,
     EmailContent,
     MailFolder,
+    RetiredDraftRevision,
 )
 from core.config_loader import config
 
@@ -108,8 +109,10 @@ class IMAPConnectionPool:
     MAX_IDLE_SECONDS = 300
 
     @classmethod
-    def get_connection(cls, email: str, password: str) -> imaplib.IMAP4:
+    def get_connection(cls, email: str, password: str, *, fresh: bool = False) -> imaplib.IMAP4:
         cfg = get_mail_config(email)
+        if fresh:
+            return cls._connect(cfg, email, password)
         key = f"{email}|{cfg.imap_host}|{cfg.imap_port}"
         with cls._lock:
             conn = cls._pool.get(key)
@@ -129,18 +132,24 @@ class IMAPConnectionPool:
                     cls._pool.pop(key, None)
                     cls._timestamps.pop(key, None)
 
-            new_conn = (
-                imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
-                if cfg.imap_use_ssl
-                else imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
-            )
-            status, _ = new_conn.login(email, password)
-            if status != "OK":
-                raise PermissionError("IMAP login failed")
+            new_conn = cls._connect(cfg, email, password)
             cls._pool[key] = new_conn
             cls._timestamps[key] = time.time()
             logger.info("IMAP connection established for %s", email)
             return new_conn
+
+    @staticmethod
+    def _connect(cfg, email: str, password: str) -> imaplib.IMAP4:
+        factory = imaplib.IMAP4_SSL if cfg.imap_use_ssl else imaplib.IMAP4
+        conn = factory(cfg.imap_host, cfg.imap_port, timeout=15)
+        try:
+            status, _ = conn.login(email, password)
+            if status != "OK":
+                raise PermissionError("IMAP login failed")
+        except Exception:
+            conn.shutdown()
+            raise
+        return conn
 
     @classmethod
     def close_all(cls) -> None:
@@ -183,9 +192,11 @@ class SMTPMailService:
         body: str,
         cc_emails: Optional[List[str]] = None,
         bcc_emails: Optional[List[str]] = None,
+        attachments=None,
     ) -> str:
         from email.mime.multipart import MIMEMultipart
         from email.mime.text import MIMEText
+        from email.utils import make_msgid
 
         cfg = get_mail_config(from_email)
 
@@ -195,13 +206,16 @@ class SMTPMailService:
         if cc_emails:
             msg["Cc"] = ", ".join(cc_emails)
         msg["Subject"] = subject
+        msg["Message-ID"] = make_msgid()
         msg["Date"] = datetime.now(timezone.utc).strftime(
             "%a, %d %b %Y %H:%M:%S +0000"
         )
         msg.attach(MIMEText(body, "html", "utf-8"))
+        _attach_files(msg, attachments)
 
+        server = None
         try:
-            server = smtplib.SMTP(cfg.smtp_host, cfg.smtp_port)
+            server = smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15)
             if cfg.smtp_use_tls:
                 server.starttls()
             server.login(from_email, password)
@@ -211,10 +225,19 @@ class SMTPMailService:
             if bcc_emails:
                 all_rcpts.extend(bcc_emails)
             server.sendmail(from_email, all_rcpts, msg.as_string())
-            server.quit()
         except Exception as e:
             logger.error("SMTP send failed: %s", e)
             raise
+        finally:
+            if server is not None:
+                try:
+                    server.quit()
+                except (OSError, smtplib.SMTPException):
+                    # A dropped QUIT response does not undo successful delivery to SMTP.
+                    try:
+                        server.close()
+                    except OSError:
+                        pass
 
         # APPEND to Sent
         try:
@@ -222,7 +245,21 @@ class SMTPMailService:
         except Exception as e:
             logger.warning("APPEND to Sent failed (non-fatal): %s", e)
 
-        return msg["Message-ID"] or f"<{uuid.uuid4()}@local>"
+        return msg["Message-ID"]
+
+
+def _attach_files(message, attachments):
+    from email import encoders
+    from email.mime.base import MIMEBase
+    for filename, content_type, data in attachments or []:
+        if not content_type or not re.fullmatch(r"[\w.+-]+/[\w.+-]+", content_type, re.ASCII):
+            content_type = "application/octet-stream"
+        part = MIMEBase(*content_type.lower().split("/"))
+        part.set_payload(data)
+        encoders.encode_base64(part)
+        part.add_header("Content-Disposition", "attachment", filename=filename)
+        part["Content-ID"] = f"<{uuid.uuid4().hex}@attachment>"
+        message.attach(part)
 
 
 # ---------------------------------------------------------------------------
@@ -330,30 +367,43 @@ class IMAPMailService:
     def list_mails(
         user: User,
         password: str,
-        folder_id: int,
+        folder_id: Optional[int],
         page: int = 1,
         page_size: int = 50,
         auto_sync: bool = True,
+        query: str = "",
+        filter_by: str = "all",
+        starred_only: bool = False,
     ) -> Tuple[List[Email], int, bool]:
         """
         读取某文件夹下邮件列表（带分页）。
         返回 (mails, total, has_more)。
         """
-        try:
-            folder = MailFolder.objects.get(pk=folder_id, user=user)
-        except MailFolder.DoesNotExist:
-            return [], 0, False
+        from django.db.models import Q
 
-        if auto_sync:
+        qs = Email.objects.filter(user=user)
+        if folder_id is not None:
+            qs = qs.filter(folder_id=folder_id)
+        folders = MailFolder.objects.filter(user=user)
+        if folder_id is not None:
+            folders = folders.filter(pk=folder_id)
+        for folder in folders if auto_sync and page == 1 else []:
             try:
                 IMAPMailService._sync_folder_incremental(user, password, folder)
             except Exception as e:
                 logger.warning("Auto sync failed for folder %s: %s", folder.path, e)
 
-        qs = (
-            Email.objects.filter(folder=folder)
-            .order_by("-mail_date", "-id")
-        )
+        if query:
+            qs = qs.filter(
+                Q(subject__icontains=query) | Q(from_address__icontains=query)
+                | Q(from_name__icontains=query) | Q(content__body_text__icontains=query)
+                | Q(content__body_html__icontains=query)
+            )
+        if starred_only or filter_by == "starred":
+            qs = qs.filter(is_flagged=True)
+        if filter_by == "unread":
+            qs = qs.filter(is_read=False)
+        qs = qs.select_related("content", "folder").order_by("-mail_date", "-id")
         total = qs.count()
         start = max(0, (page - 1) * page_size)
         end = start + page_size
@@ -539,7 +589,7 @@ class IMAPMailService:
         """
         result: List[MailFolder] = []
         for kind, path, name in IMAPMailService.DEFAULT_FOLDERS:
-            folder, _ = MailFolder.objects.update_or_create(
+            folder, _ = MailFolder.objects.get_or_create(
                 user=user, kind=kind,
                 defaults={
                     "path": path,
@@ -592,10 +642,12 @@ class IMAPMailService:
     # ── 单文件夹全量同步（首次） ─────────────────────────────────
 
     @staticmethod
+    @transaction.atomic
     def _sync_folder_full(
         user: User, password: str, kind: str, path: str,
     ) -> int:
         """拉取整个文件夹的邮件，本地 DB 写入。返回新入库数。"""
+        existing_folder = MailFolder.objects.select_for_update().filter(user=user, path=path).first()
         conn = IMAPConnectionPool.get_connection(user.email_address, password)
         try:
             # SELECT 并立即拿到 UIDVALIDITY/UIDNEXT（共用 _select_and_get_state）
@@ -609,7 +661,10 @@ class IMAPMailService:
                     path,
                 )
 
-            status, data = conn.uid("SEARCH", None, "ALL")
+            if existing_folder and kind == MailFolder.KIND_DRAFTS:
+                IMAPMailService._retire_draft_revisions(conn, existing_folder, uid_validity)
+
+            status, data = conn.uid("SEARCH", None, "UNDELETED")
             if status != "OK" or not data or not data[0]:
                 # 即使空也要写 folder 记录（保持前端可见）
                 MailFolder.objects.update_or_create(
@@ -652,6 +707,21 @@ class IMAPMailService:
     # ── IMAP 移动邮件 ────────────────────────────────────────────
 
     @staticmethod
+    def set_flag_imap(user: User, password: str, msg_uid: int, folder_path: str, flag: str, value: bool):
+        conn = IMAPConnectionPool.get_connection(user.email_address, password)
+        try:
+            status, _ = conn.select(folder_path)
+            if status != "OK":
+                raise RuntimeError("无法打开邮件文件夹")
+            operation = "+FLAGS.SILENT" if value else "-FLAGS.SILENT"
+            status, _ = conn.uid("STORE", str(msg_uid), operation, f"({flag})")
+            if status != "OK":
+                raise RuntimeError("邮件服务器未保存标记")
+        finally:
+            if conn.state == "SELECTED":
+                conn.unselect()
+
+    @staticmethod
     def move_email(
         user: User,
         password: str,
@@ -689,6 +759,15 @@ class IMAPMailService:
     def _sync_folder_incremental(
         user: User, password: str, folder: MailFolder,
     ) -> int:
+        if folder.kind == MailFolder.KIND_DRAFTS:
+            # Do not import an APPEND while a concurrent draft edit is still committing.
+            with transaction.atomic():
+                folder = MailFolder.objects.select_for_update().get(pk=folder.pk)
+                return IMAPMailService._sync_folder_incremental_locked(user, password, folder)
+        return IMAPMailService._sync_folder_incremental_locked(user, password, folder)
+
+    @staticmethod
+    def _sync_folder_incremental_locked(user: User, password: str, folder: MailFolder) -> int:
         conn = IMAPConnectionPool.get_connection(user.email_address, password)
         try:
             ok, uid_validity, uid_next = IMAPMailService._select_and_get_state(
@@ -696,6 +775,9 @@ class IMAPMailService:
             )
             if not ok:
                 return 0
+
+            if folder.kind == MailFolder.KIND_DRAFTS:
+                IMAPMailService._retire_draft_revisions(conn, folder, uid_validity)
 
             # UIDVALIDITY 变化 → 本地缓存失效 → 触发全量
             if (
@@ -707,6 +789,8 @@ class IMAPMailService:
                     "UIDVALIDITY changed for %s (%d -> %d); re-syncing",
                     folder.path, folder.uid_validity, uid_validity,
                 )
+                if folder.kind == MailFolder.KIND_DRAFTS:
+                    RetiredDraftRevision.objects.filter(folder=folder).exclude(uid_validity=uid_validity).delete()
                 Email.objects.filter(folder=folder).delete()
                 folder.uid_validity = uid_validity
                 folder.uid_next = 1
@@ -718,9 +802,9 @@ class IMAPMailService:
             # 取 uid_next 之后的所有 UID
             start_uid = max(1, folder.uid_next)
             try:
-                status, data = conn.uid("SEARCH", None, f"UID {start_uid}:*")
+                status, data = conn.uid("SEARCH", None, "UNDELETED", "UID", f"{start_uid}:*")
             except Exception:
-                status, data = conn.uid("SEARCH", None, "ALL")
+                status, data = conn.uid("SEARCH", None, "UNDELETED")
             if status != "OK" or not data or not data[0]:
                 folder.uid_next = max(folder.uid_next, uid_next)
                 folder.last_synced_at = dj_tz.now()
@@ -734,9 +818,9 @@ class IMAPMailService:
 
             # 检测服务器端已删除/移动的邮件（孤儿清理）
             try:
-                status, all_data = conn.uid("SEARCH", "ALL")
-                if status == "OK" and all_data and all_data[0]:
-                    server_uids = set(int(u) for u in all_data[0].split())
+                status, all_data = conn.uid("SEARCH", None, "UNDELETED")
+                if status == "OK" and all_data:
+                    server_uids = set(int(u) for u in (all_data[0] or b"").split())
                     local_uids = set(
                         Email.objects.filter(folder=folder)
                         .values_list("msg_uid", flat=True)
@@ -789,6 +873,12 @@ class IMAPMailService:
         if not uid_list:
             return 0
 
+        if folder.kind == MailFolder.KIND_DRAFTS:
+            retired_uids = set(RetiredDraftRevision.objects.filter(
+                folder=folder, uid_validity=folder.uid_validity,
+            ).values_list("uid", flat=True))
+            uid_list = [uid for uid in uid_list if int(uid) not in retired_uids]
+
         # 已存在的 UID 集合
         existing_uids = set(
             Email.objects.filter(folder=folder, msg_uid__in=uid_list)
@@ -812,7 +902,7 @@ class IMAPMailService:
                     pass
                 continue
             try:
-                status, msg_data = conn.uid("FETCH", uid, "(RFC822 FLAGS)")
+                status, msg_data = conn.uid("FETCH", uid, "(BODY.PEEK[] FLAGS)")
                 if status != "OK" or not msg_data or not msg_data[0]:
                     continue
                 raw_email = msg_data[0][1]
@@ -821,7 +911,10 @@ class IMAPMailService:
                 with transaction.atomic():
                     email_obj = IMAPMailService._build_email_from_msg(
                         user=user, folder=folder, msg=msg, msg_uid=uid_int,
-                        flags_blob=msg_data[1] if len(msg_data) > 1 else None,
+                        flags_blob=b" ".join(
+                            part[0] if isinstance(part, tuple) else part
+                            for part in msg_data if part
+                        ),
                     )
                     # 正文
                     html, text = IMAPMailService._extract_body(msg)
@@ -897,10 +990,11 @@ class IMAPMailService:
             to_addresses=to_raw,
             cc_addresses=cc_raw or None,
             bcc_addresses=bcc_raw or None,
+            reply_to_addresses=msg.get("Reply-To", ""),
             subject=subject or "",
             mail_date=mail_date,
             is_read=is_read,
-            is_flagged=False,
+            is_flagged=isinstance(flags_blob, bytes) and b"\\Flagged" in flags_blob,
             has_attachments=has_attachments,
             size=size,
         )
@@ -1097,54 +1191,152 @@ class IMAPMailService:
                     pass
 
     @staticmethod
+    def _retire_draft_revisions(conn: imaplib.IMAP4, folder: MailFolder, validity: int) -> None:
+        # UID reuse after UIDVALIDITY changes must never delete an unrelated message.
+        if not validity:
+            return
+        try:
+            revisions = RetiredDraftRevision.objects.filter(folder=folder, uid_validity=validity)
+            for revision in revisions:
+                status, _ = conn.uid("STORE", str(revision.uid), "+FLAGS.SILENT", "(\\Deleted)")
+                if status == "OK":
+                    revision.delete()
+                else:
+                    logger.warning("Could not retire draft UID %s in folder %s", revision.uid, folder.pk)
+        except Exception:
+            logger.warning("Draft revision cleanup failed for folder %s", folder.pk, exc_info=True)
+
+    @staticmethod
     def save_draft(
-        email: str,
+        user: User,
         password: str,
         to: str,
         subject: str,
         body: str,
-    ) -> bool:
-        """将邮件 APPEND 到 Drafts 文件夹作为草稿保存。"""
+        cc=None,
+        bcc=None,
+        attachments=None,
+        draft: Optional[Email] = None,
+    ) -> Optional[Email]:
+        """APPEND the new revision before retiring the old UID; keep the local draft ID."""
         from email.mime.multipart import MIMEMultipart
         from email.mime.text import MIMEText
 
+        from email.utils import make_msgid
+
+        email = user.email_address
         cfg = get_mail_config(email)
 
         msg = MIMEMultipart()
         msg["From"] = email
         if to:
             msg["To"] = to
-        msg["Subject"] = subject or "(无主题)"
+        if cc:
+            msg["Cc"] = ", ".join(cc)
+        if bcc:
+            msg["Bcc"] = ", ".join(bcc)
+        msg["Subject"] = subject
+        msg["Message-ID"] = make_msgid()
         msg["Date"] = datetime.now(timezone.utc).strftime(
             "%a, %d %b %Y %H:%M:%S +0000"
         )
-        msg.attach(MIMEText(body, "html", "utf-8"))
+        msg.attach(MIMEText(body, "plain", "utf-8"))
+        _attach_files(msg, attachments)
+        message_bytes = msg.as_bytes()
 
         conn = None
+        new_uid = None
         try:
-            conn = (
-                imaplib.IMAP4_SSL(cfg.imap_host, cfg.imap_port)
-                if cfg.imap_use_ssl
-                else imaplib.IMAP4(cfg.imap_host, cfg.imap_port)
-            )
-            conn.login(email, password)
+            conn = IMAPConnectionPool._connect(cfg, email, password)
 
-            # 探测 Drafts 文件夹
-            drafts_folder = "Drafts"
-            for cand in FOLDER_CANDIDATES[MailFolder.KIND_DRAFTS]:
-                if IMAPMailService._test_folder(conn, cand):
-                    drafts_folder = cand
-                    break
+            with transaction.atomic(durable=True):
+                if draft is not None:
+                    folder = MailFolder.objects.select_for_update().get(
+                        pk=draft.folder_id, user=user, kind=MailFolder.KIND_DRAFTS,
+                    )
+                    draft = Email.objects.select_for_update().get(pk=draft.pk, folder=folder, user=user)
+                    drafts_path = folder.path
+                else:
+                    folder = MailFolder.objects.select_for_update().filter(
+                        user=user, kind=MailFolder.KIND_DRAFTS,
+                    ).order_by("id").first()
+                    candidates = FOLDER_CANDIDATES[MailFolder.KIND_DRAFTS]
+                    if folder:
+                        candidates = list(dict.fromkeys([folder.path, *candidates]))
+                    drafts_path = next((path for path in dict.fromkeys(candidates)
+                                        if IMAPMailService._test_folder(conn, path)), None)
+                    if drafts_path is None:
+                        return None
+                    folder, _ = MailFolder.objects.get_or_create(
+                        user=user, path=drafts_path,
+                        defaults={"kind": MailFolder.KIND_DRAFTS, "name": "草稿箱"},
+                    )
 
-            now = datetime.now(timezone.utc)
-            # 草稿不标记 \Seen，保持未读状态
-            status, _ = conn.append(
-                drafts_folder, None, now, msg.as_bytes(),
-            )
-            return status == "OK"
+                ok, validity, _ = IMAPMailService._select_and_get_state(conn, drafts_path)
+                if not ok or not validity or (folder.uid_validity and validity != folder.uid_validity):
+                    return None
+                previous_draft_uid = None
+                if draft:
+                    status, data = conn.uid("SEARCH", None, "UNDELETED", "UID", str(draft.msg_uid))
+                    if status != "OK" or not data or not data[0]:
+                        return None
+                    previous_draft_uid = draft.msg_uid
+
+                status, response = conn.append(drafts_path, "(\\Draft)", dj_tz.now(), message_bytes)
+                if status != "OK":
+                    return None
+
+                match = re.search(rb"APPENDUID (\d+) (\d+)", b" ".join(part for part in response or [] if part))
+                if match:
+                    if int(match[1]) != validity:
+                        raise RuntimeError("Draft mailbox UIDVALIDITY changed during APPEND")
+                    new_uid = int(match[2])
+                else:
+                    status, data = conn.uid("SEARCH", None, "UNDELETED", "HEADER", "Message-ID", msg["Message-ID"])
+                    if status != "OK" or not data or not data[0] or len(data[0].split()) != 1:
+                        raise RuntimeError("Could not resolve appended draft UID")
+                    new_uid = int(data[0])
+
+                if not folder.uid_validity:
+                    folder.uid_validity = validity
+                    folder.save(update_fields=["uid_validity"])
+
+                saved = IMAPMailService._build_email_from_msg(user, folder, msg, new_uid, b"")
+                EmailContent.objects.create(email=saved, body_text=body)
+                IMAPMailService._extract_attachments(saved, msg)
+                if draft:
+                    EmailContent.objects.filter(email=draft).delete()
+                    draft.attachments.all().delete()
+                    EmailContent.objects.filter(email=saved).update(email=draft)
+                    Attachment.objects.filter(email=saved).update(email=draft)
+                    saved.delete()
+                    draft.msg_uid = new_uid
+                    draft.message_id = msg["Message-ID"]
+                    draft.to_addresses = to
+                    draft.cc_addresses = msg.get("Cc")
+                    draft.bcc_addresses = msg.get("Bcc")
+                    draft.subject = subject
+                    draft.mail_date = dj_tz.now()
+                    draft.has_attachments = bool(attachments)
+                    draft.size = len(message_bytes)
+                    draft.save()
+                    RetiredDraftRevision.objects.create(
+                        folder=folder, uid_validity=validity, uid=previous_draft_uid,
+                    )
         except Exception as e:
-            logger.warning("APPEND to Drafts failed: %s", e)
-            return False
+            logger.warning("Saving draft failed: %s", e)
+            if new_uid is not None:
+                try:
+                    status, _ = conn.uid("STORE", str(new_uid), "+FLAGS.SILENT", "(\\Deleted)")
+                    if status != "OK":
+                        raise RuntimeError("IMAP rejected deletion")
+                except Exception:
+                    logger.warning("Could not clean up uncommitted draft UID %s", new_uid, exc_info=True)
+            return None
+        else:
+            if draft:
+                IMAPMailService._retire_draft_revisions(conn, folder, validity)
+            return draft or saved
         finally:
             if conn:
                 try:

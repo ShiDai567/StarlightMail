@@ -70,6 +70,7 @@ class LoginOutcome:
     session: UserSession
     status: str  # 'active' | 'pending'
     activation_token: Optional[str] = None  # 仅 pending 时有值
+    activation_expires_at: Optional[datetime.datetime] = None
 
 
 # ---------------------------------------------------------------------------
@@ -80,9 +81,7 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
     """
     完整登录流程：
 
-    1. 拿 (email, password) 试连 IMAP
-       - 失败 → InvalidCredentials
-    2. 查询本地 user
+    1. 查询本地 user
        - 不存在 / status='pending'：
            加密 password 写入 imap_password_encrypted，
            创建 User(status='pending')，
@@ -93,7 +92,7 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
            - 失败 → InvalidCredentials
        - status='disabled'：
            → AccountDisabled
-    3. 颁发 session，更新 last_login_at
+    2. 颁发 session，更新 last_login_at
 
     返回值 LoginOutcome，视图层根据 status 字段决定响应形态。
     """
@@ -101,22 +100,7 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
     if not email_normalized or "@" not in email_normalized:
         raise InvalidCredentials("invalid_email", "邮箱格式不正确")
 
-    # ---- 1. IMAP 验证 ---------------------------------------------------
-    try:
-        conn = IMAPConnectionPool.get_connection(email_normalized, password)
-        try:
-            conn.logout()
-        except Exception:
-            pass
-        IMAPConnectionPool.close_connection(email_normalized)
-    except Exception as e:
-        logger.info("IMAP auth failed for %s: %s", email_normalized, e)
-        raise InvalidCredentials(
-            "authentication_failed",
-            "邮箱或授权码错误",
-        ) from e
-
-    # ---- 2. 状态机 -------------------------------------------------------
+    # ---- 1. 根据账户状态选择凭证 ------------------------------------------
     with transaction.atomic():
         user = (
             User.objects.select_for_update()
@@ -124,7 +108,27 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
             .first()
         )
 
-        encrypted_imap_pwd = encrypt(password)
+        if user is not None and (user.status == User.STATUS_DISABLED or not user.is_active):
+            raise AccountDisabled("account_disabled", "账号已被禁用")
+
+        if user is not None and user.status == User.STATUS_ACTIVE and user.webmail_password_hash:
+            if not check_password(password, user.webmail_password_hash):
+                raise InvalidCredentials("authentication_failed", "邮箱或密码错误")
+            encrypted_imap_pwd = user.imap_password_encrypted
+            imap_password = decrypt(encrypted_imap_pwd)
+        else:
+            # 新用户、待激活用户以及尚未设置本地密码的旧账号仍使用 IMAP 授权码。
+            try:
+                conn = IMAPConnectionPool.get_connection(email_normalized, password, fresh=True)
+            except Exception as e:
+                logger.info("IMAP auth failed for %s: %s", email_normalized, e)
+                raise InvalidCredentials("authentication_failed", "邮箱或授权码错误") from e
+            try:
+                conn.logout()
+            except Exception:
+                pass
+            imap_password = password
+            encrypted_imap_pwd = encrypt(password)
 
         if user is None:
             user = User.objects.create(
@@ -136,24 +140,12 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
             logger.info("Created pending user %s", email_normalized)
 
             try:
-                from apps.mail.services import IMAPMailService
                 IMAPMailService._ensure_default_folders(user)
             except Exception as e:
                 logger.warning("Failed to pre-create default folders: %s", e)
-        elif user.status == User.STATUS_ACTIVE:
-            if user.webmail_password_hash:
-                if not check_password(password, user.webmail_password_hash):
-                    raise InvalidCredentials(
-                        "authentication_failed",
-                        "邮箱或授权码错误",
-                    )
+        elif user.imap_password_encrypted != encrypted_imap_pwd:
             user.imap_password_encrypted = encrypted_imap_pwd
             user.save(update_fields=["imap_password_encrypted"])
-        elif user.status == User.STATUS_PENDING:
-            user.imap_password_encrypted = encrypted_imap_pwd
-            user.save(update_fields=["imap_password_encrypted"])
-        elif user.status == User.STATUS_DISABLED or not user.is_active:
-            raise AccountDisabled("account_disabled", "账号已被禁用")
 
         # ---- 3. 颁发 session --------------------------------------------
         session = UserSession.objects.create(
@@ -171,7 +163,7 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
     # ---- 4. 后台首次全量同步（不阻塞登录） -----------------------------
     def _bg_bootstrap():
         try:
-            IMAPMailService.bootstrap_for_user(user=user, password=password)
+            IMAPMailService.bootstrap_for_user(user=user, password=imap_password)
         except Exception as e:
             logger.warning("Initial sync failed for %s: %s", email_normalized, e)
 
@@ -180,12 +172,13 @@ def login_with_imap_credentials(email: str, password: str) -> LoginOutcome:
 
     # ---- 5. pending → 颁发 activation_token ----------------------------
     if user.status == User.STATUS_PENDING:
-        raw, _ = ActivationToken.issue(user)
+        raw, activation = ActivationToken.issue(user)
         return LoginOutcome(
             user=user,
             session=session,
             status=User.STATUS_PENDING,
             activation_token=raw,
+            activation_expires_at=activation.expires_at,
         )
 
     return LoginOutcome(user=user, session=session, status=User.STATUS_ACTIVE)

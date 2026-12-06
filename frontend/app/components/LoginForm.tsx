@@ -8,6 +8,7 @@ import { Lock, ArrowUpRight, Eye, EyeSlash, CaretDown, Check, Warning, ArrowsClo
 import { Button } from "./Button"
 import { useAuth } from "@/hooks/useAuth"
 import { ApiError } from "@/lib/api"
+import { membershipContact, recoveryContact, safeReturnPath } from "@/lib/accountNavigation"
 import { mailApi } from "@/lib/mailApi"
 
 const domains: { value: string; cap: string; note: string }[] = [
@@ -17,7 +18,7 @@ const domains: { value: string; cap: string; note: string }[] = [
 export function LoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const redirect = searchParams.get("redirect") || "/mail"
+  const redirect = safeReturnPath(searchParams.get("redirect"))
   const { login } = useAuth()
   const [username, setUsername] = useState("")
   const [domain, setDomain] = useState(domains[0].value)
@@ -41,6 +42,7 @@ export function LoginForm() {
       const email = `${username.trim()}@${domain}`
       const res = await login(email, password, remember)
       if (res.status === "pending") {
+        window.sessionStorage.setItem("slm_activation_redirect", redirect)
         router.push("/auth/set-password")
         return
       }
@@ -171,13 +173,9 @@ export function LoginForm() {
                 </span>
                 <span>在窗前等我</span>
               </label>
-              {/* TODO: 密码重置功能待后端实现 /auth/forgot-password 端点 */}
-              <span
-                className="text-[12.5px] text-bone/30 cursor-default select-none"
-                aria-disabled="true"
-              >
-                忘了来时的路？
-              </span>
+              <a href={recoveryContact} className="text-[12.5px] text-bone/65 hover:text-bone underline underline-offset-4">
+                忘记密码？联系支持
+              </a>
             </div>
 
             <AnimatePresence>
@@ -224,17 +222,13 @@ export function LoginForm() {
 
           <div className="mt-9 pt-7 border-t border-white/[0.06] flex items-center justify-between text-[12.5px]">
             <span className="text-bone/45">还没有席位？</span>
-            {/* TODO: 注册功能待后端实现注册端点 */}
-            <span
-              className="group inline-flex items-center gap-1.5 text-bone/30 cursor-default select-none"
-              aria-disabled="true"
-            >
+            <a href={membershipContact} className="group inline-flex items-center gap-1.5 text-bone/65 hover:text-bone">
               <span>申请入会</span>
               <ArrowUpRight
                 size={12}
                 weight="light"
               />
-            </span>
+            </a>
           </div>
         </div>
       </div>

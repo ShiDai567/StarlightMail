@@ -113,6 +113,7 @@ class LoginView(View):
                 "activation_token": outcome.activation_token,
                 "next": "set_password",
                 "expires_in": 600,
+                "expires_at": outcome.activation_expires_at.isoformat() if outcome.activation_expires_at else None,
             }, status=200)
 
         from django.conf import settings

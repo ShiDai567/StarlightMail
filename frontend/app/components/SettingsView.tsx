@@ -58,9 +58,14 @@ export function SettingsView({ onClose, onLogout, onProfileUpdate }: Props) {
   const [showPwdConfirm, setShowPwdConfirm] = useState(false)
   const [logoutConfirm, setLogoutConfirm] = useState(false)
 
+  const [profileRetry, setProfileRetry] = useState(0)
+  const [nicknameError, setNicknameError] = useState<string | null>(null)
+
   // 加载 profile
   useEffect(() => {
     let cancelled = false
+    setLoading(true)
+    setError(null)
     ;(async () => {
       try {
         const p = await authApi.getProfile()
@@ -77,20 +82,24 @@ export function SettingsView({ onClose, onLogout, onProfileUpdate }: Props) {
       }
     })()
     return () => { cancelled = true }
-  }, [])
+  }, [profileRetry])
 
   // 保存昵称
   const saveNickname = async () => {
     if (nicknameSaving) return
+    setError(null)
     setNicknameSaving(true)
     setNicknameSaved(false)
+    setNicknameError(null)
     try {
-      await authApi.updateProfile({ nickname: nickname.trim() })
+      const response = await authApi.updateProfile({ nickname: nickname.trim() })
+      setProfile((current) => current ? { ...current, nickname: response.nickname, display_name: response.display_name } : current)
+      setNickname(response.nickname)
       setNicknameSaved(true)
-      onProfileUpdate?.({ avatar_url: profile?.avatar_url ?? "", nickname: nickname.trim() })
+      onProfileUpdate?.({ avatar_url: profile?.avatar_url ?? "", nickname: response.nickname })
       setTimeout(() => setNicknameSaved(false), 2000)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "保存失败")
+      setNicknameError(e instanceof ApiError ? e.message : "保存昵称失败")
     } finally {
       setNicknameSaving(false)
     }
@@ -197,8 +206,9 @@ export function SettingsView({ onClose, onLogout, onProfileUpdate }: Props) {
             <ArrowsClockwise size={18} weight="light" className="text-starlight animate-spin" />
           </div>
         ) : error && !profile ? (
-          <div className="flex items-center justify-center py-20 text-bone/50 text-[13px]">
-            {error}
+          <div className="flex flex-col gap-4 items-center justify-center py-20 text-bone/65 text-[13px]">
+            <p role="alert">{error}</p>
+            <button className="text-starlight underline" onClick={() => setProfileRetry((value) => value + 1)}>重试加载资料</button>
           </div>
         ) : (
           <div className="space-y-12">
@@ -267,6 +277,7 @@ export function SettingsView({ onClose, onLogout, onProfileUpdate }: Props) {
                     id="settings-nickname"
                     type="text"
                     value={nickname}
+                    disabled={nicknameSaving}
                     onChange={(e) => setNickname(e.target.value)}
                     placeholder="设置你的昵称"
                     maxLength={64}
@@ -288,6 +299,7 @@ export function SettingsView({ onClose, onLogout, onProfileUpdate }: Props) {
                     <span className="text-[12px] text-starlight/70">已保存</span>
                   )}
                 </div>
+                {nicknameError && <p role="alert" className="text-[12px] text-starlight">{nicknameError}</p>}
               </div>
             </section>
 

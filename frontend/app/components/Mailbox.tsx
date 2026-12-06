@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { ArrowsClockwise, X } from "@phosphor-icons/react"
 import type { Email, FolderId, LabelId } from "../data"
@@ -15,6 +15,7 @@ import { useAuth } from "@/hooks/useAuth"
 import { useMailbox } from "@/hooks/useMailbox"
 import { useEmailDetail } from "@/hooks/useEmailDetail"
 import { authApi, mailApi } from "@/lib/mailApi"
+import { loginHref } from "@/lib/accountNavigation"
 
 type RightPane = "viewer" | "compose" | "settings"
 type MobileView = "list" | "viewer"
@@ -35,14 +36,16 @@ const UNDO_WINDOW_MS = 7000
 export function Mailbox() {
   const reduce = useReducedMotion()
   const router = useRouter()
-  const { isAuthenticated, hydrated, logout } = useAuth()
-  const mailbox = useMailbox()
+  const startComposing = useSearchParams().get("compose") === "1"
+  const { isAuthenticated, hydrated, logout, email: ownAddress } = useAuth()
   const [activeLabel, setActiveLabel] = useState<LabelId | null>(null)
   const [filter, setFilter] = useState<"all" | "unread" | "starred">("all")
   const [query, setQuery] = useState("")
   const [debouncedQuery, setDebouncedQuery] = useState("")
+  const mailbox = useMailbox(debouncedQuery.trim(), activeLabel ? "all" : filter)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [pane, setPane] = useState<RightPane>("viewer")
+  const [openedSummary, setOpenedSummary] = useState<Email | null>(null)
+  const [pane, setPane] = useState<RightPane>(startComposing ? "compose" : "viewer")
   const [mobileView, setMobileView] = useState<MobileView>("list")
   const [avatarUrl, setAvatarUrl] = useState("")
   const [nickname, setNickname] = useState("")
@@ -50,11 +53,16 @@ export function Mailbox() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [undoState, setUndoState] = useState<UndoState | null>(null)
   const undoTimerRef = useRef<number | null>(null)
+  const composeRef = useRef<{ saveAndClose: (then?: () => void) => void }>(null)
+  const openingDraft = useRef(0)
   const [draftEdit, setDraftEdit] = useState<{
     draftId: string
     to: string
     subject: string
     body: string
+    cc?: string
+    bcc?: string
+    attachments?: File[]
   } | null>(null)
 
   // 加载用户资料（头像、昵称）
@@ -78,13 +86,14 @@ export function Mailbox() {
   // 未登录保护
   useEffect(() => {
     if (hydrated && !isAuthenticated) {
-      router.replace("/auth/login")
+      router.replace(loginHref(startComposing ? "/mail?compose=1" : "/mail"))
     }
-  }, [hydrated, isAuthenticated, router])
+  }, [hydrated, isAuthenticated, router, startComposing])
 
   // 切文件夹时清空选中（避免新文件夹中残留上次的邮件）
   useEffect(() => {
     setSelectedId(null)
+    setOpenedSummary(null)
   }, [mailbox.folder])
 
   // 搜索防抖：输入即时回显，过滤延迟生效，避免每键全量扫描
@@ -98,40 +107,9 @@ export function Mailbox() {
     window.setTimeout(() => setActionError((cur) => (cur === message ? null : cur)), 6000)
   }
 
-  const visible = useMemo<Email[]>(() => {
-    let list: Email[] = mailbox.emails
-
-    if (mailbox.folder === "starred") {
-      list = list.filter((e) => e.starred)
-    } else if (mailbox.folder === "archive") {
-      list = list.filter((e) => e.folder === "archive")
-    } else if (mailbox.folder === "trash") {
-      list = list.filter((e) => e.folder === "trash")
-    }
-    // 其余文件夹（inbox/sent/drafts/junk）后端已按 folder 过滤
-
-    if (activeLabel) list = list.filter((e) => e.labels.includes(activeLabel))
-    if (filter === "unread") list = list.filter((e) => e.unread)
-    if (filter === "starred") list = list.filter((e) => e.starred)
-
-    if (debouncedQuery.trim()) {
-      const q = debouncedQuery.toLowerCase()
-      list = list.filter(
-        (e) =>
-          e.subject.toLowerCase().includes(q) ||
-          e.from.name.toLowerCase().includes(q) ||
-          e.from.email.toLowerCase().includes(q) ||
-          e.preview.toLowerCase().includes(q) ||
-          e.body.some((p) => p.toLowerCase().includes(q))
-      )
-    }
-    return list
-  }, [mailbox.emails, mailbox.folder, activeLabel, filter, debouncedQuery])
-
-  const summarySelected = useMemo(
-    () => visible.find((e) => e.id === selectedId) ?? null,
-    [visible, selectedId]
-  )
+  const visible = activeLabel ? mailbox.emails.filter((e) => e.labels.includes(activeLabel)) : mailbox.emails
+  const liveSummary = mailbox.emails.find((e) => e.id === selectedId)
+  const summarySelected = liveSummary ?? (openedSummary?.id === selectedId ? openedSummary : null)
 
   // 详情：选中后拉正文
   const { email: detailed, loading: detailLoading, error: detailError } = useEmailDetail(
@@ -145,10 +123,12 @@ export function Mailbox() {
       return {
         ...summarySelected,
         ...detailed,
+        starred: summarySelected.starred,
+        unread: liveSummary?.unread ?? detailed.unread,
       }
     }
     return summarySelected
-  }, [summarySelected, detailed])
+  }, [summarySelected, detailed, liveSummary])
 
   const counts: {
     inbox: number
@@ -168,36 +148,43 @@ export function Mailbox() {
       trash: 0,
       archive: 0,
     }
-    for (const e of mailbox.emails) {
-      if (e.unread && e.folder === "inbox") c.inbox++
-      if (e.starred) c.starred++
-      if (e.folder === "drafts") c.drafts++
-      if (e.folder === "sent") c.sent++
-      if (e.folder === "junk") c.junk++
-      if (e.folder === "trash") c.trash++
-      if (e.folder === "archive") c.archive++
+    for (const entry of mailbox.folders) {
+      if (entry.kind === "inbox") c.inbox += entry.unread_count
+      else if (entry.kind in c) c[entry.kind as Exclude<FolderId, "inbox" | "starred">] += entry.total_count
     }
+    c.starred = mailbox.starredCount
     return c
-  }, [mailbox.emails])
+  }, [mailbox.folders, mailbox.starredCount])
 
   const onSelect = async (id: string) => {
-    if (mailbox.folder === "drafts") {
+    const summary = mailbox.emails.find((item) => item.id === id)
+    if (summary?.folder === "drafts") {
+      const request = ++openingDraft.current
       try {
         const detail = await mailApi.getMessage(Number(id))
+        const attachments = await Promise.all((detail.attachments ?? []).map(async (item) => (
+          new File([await mailApi.getAttachment(Number(id), item.id)], item.filename, { type: item.content_type })
+        )))
+        if (request !== openingDraft.current) return
         setDraftEdit({
           draftId: id,
-          to: detail.to || "",
-          subject: detail.subject || "",
-          body: detail.body_text || detail.body_html || "",
+          to: detail.to_recipients?.join(", ") ?? detail.to ?? "",
+          subject: detail.draft_subject ?? detail.subject ?? "",
+          body: detail.body_text ?? detail.body_html ?? "",
+          cc: detail.cc_recipients?.join(", ") ?? detail.cc ?? "",
+          bcc: detail.bcc_recipients?.join(", "),
+          attachments,
         })
         setPane("compose")
         setMobileView("viewer")
       } catch {
         // 打开失败必须可见，否则用户会以为"点了没反应"
-        showActionError("草稿打开失败，请稍后重试。")
+        if (request === openingDraft.current) showActionError("草稿或附件加载失败，请重新打开草稿重试。")
       }
       return
     }
+    openingDraft.current++
+    setOpenedSummary(summary ?? null)
     setSelectedId(id)
     mailbox.markRead(id)
     setPane("viewer")
@@ -212,9 +199,10 @@ export function Mailbox() {
    */
   const moveWithUndo = async (id: string, kind: "trash" | "archive") => {
     const source = mailbox.emails.find((e) => e.id === id)
-    const restoreKind = toRestoreKind(mailbox.folder)
+    const restoreKind = toRestoreKind(source?.folder ?? selected?.folder ?? mailbox.folder)
     try {
       await mailbox.moveTo(id, kind)
+      if (selectedId === id) closePane()
     } catch {
       showActionError(kind === "trash" ? "删除失败，请稍后重试。" : "归档失败，请稍后重试。")
       return
@@ -255,26 +243,58 @@ export function Mailbox() {
     }
   }, [])
 
-  const switchFolder = (next: FolderId) => {
+  const closePane = () => {
+    setDraftEdit(null)
+    setPane("viewer")
+    setMobileView("list")
+  }
+
+  const navigate = (next: () => void) => {
+    openingDraft.current++
+    setMobileSidebarOpen(false)
+    if (pane === "compose") composeRef.current?.saveAndClose(next)
+    else next()
+  }
+
+  const switchFolder = (next: FolderId) => navigate(() => {
+    closePane()
     mailbox.setFolder(next)
     setActiveLabel(null)
     setFilter("all")
-    setMobileView("list")
-  }
+  })
 
-  const switchLabel = (id: LabelId | null) => {
+  const switchLabel = (id: LabelId | null) => navigate(() => {
+    closePane()
     setActiveLabel(id)
     if (id) mailbox.setFolder("inbox")
-    setMobileView("list")
+  })
+
+  const toggleCompose = () => navigate(() => {
+    if (pane === "compose") closePane()
+    else {
+      setDraftEdit(null)
+      setPane("compose")
+    }
+  })
+
+  const reply = (message: Email, all: boolean) => {
+    const senders = message.replyToRecipients?.length ? message.replyToRecipients : [message.from.email]
+    const seen = new Set([(ownAddress ?? "").toLowerCase()])
+    const unique = (addresses: string[]) => addresses.filter((address) => {
+      const key = address.toLowerCase()
+      if (!key || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    const to = unique(all ? [...senders, ...(message.toRecipients ?? [])] : senders)
+    const cc = all ? unique(message.ccRecipients ?? []) : []
+    setDraftEdit({ draftId: "", to: to.join(", "), cc: cc.join(", "), body: "", subject: /^re:/i.test(message.subject) ? message.subject : `Re: ${message.subject}` })
+    setPane("compose")
   }
 
-  const toggleCompose = () => {
-    setPane((p) => {
-      if (p === "compose") return "viewer"
-      setDraftEdit(null)
-      return "compose"
-    })
-  }
+  const toggleStar = (id: string, starred: boolean) => mailbox.toggleStar(id, starred, () => {
+    setOpenedSummary((current) => current?.id === id ? { ...current, starred: !starred } : current)
+  })
 
   if (!hydrated || !isAuthenticated) {
     return <MailGate />
@@ -289,7 +309,7 @@ export function Mailbox() {
         composing={pane === "compose"}
         onSync={mailbox.sync}
         syncing={mailbox.syncing}
-        onSettings={() => setPane("settings")}
+        onSettings={() => navigate(() => setPane("settings"))}
         avatarUrl={avatarUrl}
         nickname={nickname}
         hasNotifications={false}
@@ -306,6 +326,14 @@ export function Mailbox() {
             <ArrowsClockwise size={12} weight="light" />
             <span>重试</span>
           </button>
+        </div>
+      )}
+
+      {mailbox.actionFailure && (
+        <div role="alert" className="px-5 py-2.5 flex items-center gap-3 text-[12px] text-bone/80">
+          <span className="flex-1">{mailbox.actionFailure.message}</span>
+          <button onClick={mailbox.actionFailure.retry}>重试操作</button>
+          <button onClick={mailbox.dismissActionFailure} aria-label="关闭操作提示"><X size={12} /></button>
         </div>
       )}
 
@@ -331,7 +359,6 @@ export function Mailbox() {
         }`}
         style={{ gridTemplateRows: "minmax(0, 1fr)" }}
       >
-        <div className="hidden md:block">
           <MailSidebar
             folder={mailbox.folder}
             activeLabel={activeLabel}
@@ -344,7 +371,6 @@ export function Mailbox() {
             mobileOpen={mobileSidebarOpen}
             onMobileOpenChange={setMobileSidebarOpen}
           />
-        </div>
 
         <div
           className={`flex-col h-full ${
@@ -361,10 +387,15 @@ export function Mailbox() {
             filter={filter}
             onFilter={setFilter}
             onSelect={onSelect}
-            onStar={mailbox.toggleStar}
+            onStar={(id) => {
+              const item = mailbox.emails.find((email) => email.id === id)
+              if (item) toggleStar(id, item.starred)
+            }}
             folder={mailbox.folder}
             activeLabel={activeLabel}
             loading={mailbox.loading}
+            error={Boolean(mailbox.error)}
+            searching={Boolean(debouncedQuery.trim())}
             loadingMore={mailbox.loadingMore}
             hasMore={mailbox.hasMore}
             total={mailbox.total}
@@ -375,31 +406,31 @@ export function Mailbox() {
 
         <div
           className={`relative min-w-0 border-l border-white/[0.06] bg-void/30 backdrop-blur-sm ${
-            mobileView === "viewer" ? "flex" : "hidden md:flex"
+            pane !== "viewer" || mobileView === "viewer" ? "flex" : "hidden md:flex"
           } flex-col h-full`}
         >
           <AnimatePresence mode="wait" initial={false}>
             {pane === "compose" ? (
               <ComposeView
+                ref={composeRef}
                 key={draftEdit ? `draft-${draftEdit.draftId}` : "compose"}
-                onClose={() => {
-                  setDraftEdit(null)
-                  setPane("viewer")
-                }}
+                onClose={closePane}
                 onSent={() => {
-                  setDraftEdit(null)
                   if (mailbox.folder === "sent") mailbox.refresh()
                   if (mailbox.folder === "drafts") mailbox.refresh()
                 }}
                 initialTo={draftEdit?.to ?? ""}
                 initialSubject={draftEdit?.subject ?? ""}
                 initialBody={draftEdit?.body ?? ""}
-                draftId={draftEdit?.draftId}
+                initialCc={draftEdit?.cc}
+                initialBcc={draftEdit?.bcc}
+                initialAttachments={draftEdit?.attachments}
+                draftId={draftEdit?.draftId || undefined}
               />
             ) : pane === "settings" ? (
               <SettingsView
                 key="settings"
-                onClose={() => setPane("viewer")}
+                onClose={closePane}
                 onLogout={async () => {
                   await logout()
                   router.replace("/auth/login")
@@ -420,18 +451,10 @@ export function Mailbox() {
               >
                 <MailViewer
                   email={selected}
-                  onStar={mailbox.toggleStar}
+                  onStar={(id) => toggleStar(id, selected.starred)}
                   onBack={() => setMobileView("list")}
-                  onReply={(em) => {
-                    setDraftEdit({ draftId: "", to: em.from.email, subject: `Re: ${em.subject}`, body: "" })
-                    setPane("compose")
-                    setMobileView("viewer")
-                  }}
-                  onReplyAll={(em) => {
-                    setDraftEdit({ draftId: "", to: em.from.email, subject: `Re: ${em.subject}`, body: "" })
-                    setPane("compose")
-                    setMobileView("viewer")
-                  }}
+                  onReply={(em) => reply(em, false)}
+                  onReplyAll={(em) => reply(em, true)}
                   onForward={(em) => {
                     setDraftEdit({ draftId: "", to: "", subject: `Fwd: ${em.subject}`, body: em.bodyText || "" })
                     setPane("compose")
@@ -486,8 +509,8 @@ export function Mailbox() {
       {/* Mobile Bottom Navigation */}
       <nav className="md:hidden flex-shrink-0 h-16 bg-void/60 backdrop-blur-xl border-t border-white/[0.06] flex items-center justify-around px-2" aria-label="底部导航">
         <MobileNavButton
-          active={mobileView === "list"}
-          onClick={() => setMobileView("list")}
+          active={pane === "viewer" && mobileView === "list"}
+          onClick={() => navigate(closePane)}
           icon={
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />
@@ -496,8 +519,8 @@ export function Mailbox() {
           label="列表"
         />
         <MobileNavButton
-          active={mobileView === "viewer" && !!selectedId}
-          onClick={() => selectedId && setMobileView("viewer")}
+          active={pane === "viewer" && mobileView === "viewer" && !!selectedId}
+          onClick={() => selectedId && navigate(() => { closePane(); setMobileView("viewer") })}
           icon={
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M4 4h16v16H4z" />
@@ -508,7 +531,7 @@ export function Mailbox() {
           disabled={!selected}
         />
         <MobileNavButton
-          active={false}
+          active={pane === "compose"}
           onClick={toggleCompose}
           icon={
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">

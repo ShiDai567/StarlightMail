@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import Link from "next/link"
+import { BrandMark } from "./BrandMark"
 import { motion, AnimatePresence } from "motion/react"
 import { PenNib, X, List } from "@phosphor-icons/react"
 
@@ -82,16 +83,7 @@ export function SiteNav() {
       >
         <div className="max-w-[1280px] mx-auto h-16 md:h-[68px] px-5 md:px-10 flex items-center gap-8">
           <Link href="/" className="flex items-center gap-2.5 group">
-            <span className="relative w-6 h-6 flex items-center justify-center">
-              <span className="absolute inset-0 rounded-full bg-starlight/20 blur-md group-hover:bg-starlight/40 transition-all duration-700" />
-              <svg viewBox="0 0 24 24" className="relative w-4 h-4 text-starlight" aria-label="StarlightMail 星标">
-                <path
-                  d="M12 2 L13.5 9 L20 10.5 L13.5 12 L12 19 L10.5 12 L4 10.5 L10.5 9 Z"
-                  fill="currentColor"
-                  opacity="0.9"
-                />
-              </svg>
-            </span>
+            <BrandMark />
             <span className="text-display text-lg text-bone tracking-tight">
               StarlightMail
             </span>

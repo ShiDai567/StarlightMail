@@ -19,6 +19,7 @@ import hashlib
 import datetime
 import logging
 from typing import Optional, Dict, List
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from django.http import JsonResponse, HttpResponse, HttpResponseRedirect
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
@@ -332,12 +333,23 @@ class AuthorizeView(View):
                 "error_description": "Unknown client_id"
             }, status=400)
 
-        # 用户拒绝授权
+        # 校验 redirect_uri（主回调 + 额外回调列表）
+        if not app.is_allowed_redirect_uri(redirect_uri):
+            return JsonResponse({
+                "error": "invalid_request",
+                "error_description": "redirect_uri mismatch"
+            }, status=400)
+
+        def callback(**params):
+            if state is not None:
+                params["state"] = state
+            url = urlsplit(redirect_uri)
+            query = "&".join(filter(None, (url.query, urlencode(params))))
+            return JsonResponse({"redirect_url": urlunsplit(url._replace(query=query))})
+
         if not approved:
-            error_redirect = f"{redirect_uri}?error=access_denied"
-            if state:
-                error_redirect += f"&state={state}"
-            return JsonResponse({"redirect_url": error_redirect})
+            # A denial changes no account state and issues no credentials.
+            return callback(error="access_denied")
 
         # 获取当前登录用户
         from apps.oauth2.user_views import get_authenticated_user
@@ -348,13 +360,6 @@ class AuthorizeView(View):
                 "error": "access_denied",
                 "error_description": "User must be authenticated to authorize"
             }, status=401)
-
-        # 校验 redirect_uri（主回调 + 额外回调列表）
-        if not app.is_allowed_redirect_uri(redirect_uri):
-            return JsonResponse({
-                "error": "invalid_request",
-                "error_description": "redirect_uri mismatch"
-            }, status=400)
 
         # 生成授权码
         code = make_authorization_code()
@@ -368,11 +373,7 @@ class AuthorizeView(View):
         )
 
         # 重定向回第三方应用
-        redirect_url = f"{redirect_uri}?code={code}"
-        if state:
-            redirect_url += f"&state={state}"
-
-        return JsonResponse({"redirect_url": redirect_url})
+        return callback(code=code)
 
 
 # ---------------------------------------------------------------------------
@@ -418,6 +419,12 @@ class TokenView(View):
                 "error_description": "grant_type is required"
             }, status=400)
 
+        if grant_type not in {"authorization_code", "refresh_token"}:
+            return JsonResponse({
+                "error": "unsupported_grant_type",
+                "error_description": f"grant_type '{grant_type}' is not supported"
+            }, status=400)
+
         try:
             app = verify_client(client_id, client_secret)
         except OAuth2Application.DoesNotExist:
@@ -439,10 +446,7 @@ class TokenView(View):
         elif grant_type == "refresh_token":
             return self._handle_refresh_token(app, data)
 
-        return JsonResponse({
-            "error": "unsupported_grant_type",
-            "error_description": f"grant_type '{grant_type}' is not supported"
-        }, status=400)
+        return JsonResponse({"error": "unsupported_grant_type"}, status=400)
 
     def _handle_authorization_code(self, app: OAuth2Application, data: dict):
         """处理授权码换 token"""

@@ -19,10 +19,12 @@ import { AnimatePresence, motion } from "motion/react"
 import { Check, Shield, ShieldCheck, X, ArrowLeft } from "@phosphor-icons/react"
 import { Nebula } from "../../components/Nebula"
 import { StarField } from "../../components/StarField"
+import { BrandMark } from "../../components/BrandMark"
 import { OAuthScopeList } from "../../components/OAuthScopeList"
 import { Button } from "../../components/Button"
 import { useAuth } from "@/hooks/useAuth"
 import { ApiError } from "@/lib/api"
+import { loginHref } from "@/lib/accountNavigation"
 import { oauthApi, type AuthorizeInfo } from "@/lib/oauthApi"
 
 export default function OAuthConsentPage() {
@@ -49,13 +51,17 @@ function ConsentStage() {
   const [info, setInfo] = useState<AuthorizeInfo | null>(null)
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [resolved, setResolved] = useState(false)
+  const [retryCount, setRetryCount] = useState(0)
 
   // 授权决策状态
   const [submitting, setSubmitting] = useState(false)
-  const [denied, setDenied] = useState(false)
+  const [decisionError, setDecisionError] = useState<string | null>(null)
 
   // 获取授权信息
   useEffect(() => {
+    setFetchError(null)
+    setDecisionError(null)
+    setResolved(false)
     if (!clientId) {
       setFetchError("缺少 client_id 参数")
       setResolved(true)
@@ -85,34 +91,29 @@ function ConsentStage() {
     })()
 
     return () => { cancelled = true }
-  }, [clientId, redirectUri, scope, state, responseType])
+  }, [clientId, redirectUri, scope, state, responseType, retryCount])
 
   // 提交授权决策
   const handleAuthorization = async (approved: boolean) => {
-    if (!clientId) return
-
-    if (!approved) {
-      setDenied(true)
-      return
-    }
+    if (!clientId || submitting) return
 
     setSubmitting(true)
+    setDecisionError(null)
     try {
       const res = await oauthApi.submitAuthorization({
         client_id: clientId,
         redirect_uri: redirectUri,
         scope,
         state,
-        approved: true,
+        approved,
       })
 
       // 跳转到第三方回调地址
-      if (res.redirect_url) {
-        window.location.href = res.redirect_url
-      }
+      if (!res.redirect_url) throw new Error("授权服务未返回回调地址")
+      window.location.assign(res.redirect_url)
     } catch (e) {
-      const message = e instanceof ApiError ? e.message : "授权失败"
-      setFetchError(message)
+      const message = e instanceof Error ? e.message : "提交授权决定失败"
+      setDecisionError(message)
       setSubmitting(false)
     }
   }
@@ -125,14 +126,14 @@ function ConsentStage() {
     if (scope) consentParams.set("scope", scope)
     if (state) consentParams.set("state", state)
     if (responseType) consentParams.set("response_type", responseType)
-    return `/auth/login?redirect=/oauth/consent?${consentParams.toString()}`
+    return loginHref(`/oauth/consent?${consentParams.toString()}`)
   }
 
   // 加载中
   if (!resolved) return <ConsentShell><ConsentLoading /></ConsentShell>
 
   // 获取信息失败
-  if (fetchError) return <ConsentShell><ConsentError message={fetchError} onBack={() => router.push("/")} /></ConsentShell>
+  if (fetchError) return <ConsentShell><ConsentError message={fetchError} onBack={() => router.push("/")} onRetry={clientId ? () => setRetryCount((count) => count + 1) : undefined} /></ConsentShell>
 
   // 未获取到信息
   if (!info) return <ConsentShell><ConsentLoading /></ConsentShell>
@@ -150,19 +151,6 @@ function ConsentStage() {
     )
   }
 
-  // 用户拒绝授权
-  if (denied) {
-    return (
-      <ConsentShell>
-        <AuthorizationDenied
-          clientName={info.client_name}
-          onBack={() => router.push("/")}
-          onRetry={() => setDenied(false)}
-        />
-      </ConsentShell>
-    )
-  }
-
   // 显示授权确认卡片
   return (
     <ConsentShell>
@@ -170,6 +158,7 @@ function ConsentStage() {
         info={info}
         email={email}
         submitting={submitting}
+        error={decisionError}
         onApprove={() => handleAuthorization(true)}
         onDeny={() => handleAuthorization(false)}
       />
@@ -190,12 +179,7 @@ function ConsentShell({ children }: { children: React.ReactNode }) {
       {/* 头部 */}
       <header className="relative z-10 h-16 md:h-[68px] px-5 md:px-10 flex items-center">
         <Link href="/" className="flex items-center gap-2.5 group">
-          <span className="relative w-6 h-6 flex items-center justify-center">
-            <span className="absolute inset-0 rounded-full bg-starlight/20 blur-md group-hover:bg-starlight/40 transition-all duration-700" />
-            <svg viewBox="0 0 24 24" className="relative w-4 h-4 text-starlight">
-              <path d="M12 2 L13.5 9 L20 10.5 L13.5 12 L12 19 L10.5 12 L4 10.5 L10.5 9 Z" fill="currentColor" opacity="0.9" />
-            </svg>
-          </span>
+          <BrandMark />
           <span className="text-display text-lg text-bone tracking-tight">StarlightMail</span>
         </Link>
       </header>
@@ -221,12 +205,14 @@ function ConsentCard({
   info,
   email,
   submitting,
+  error,
   onApprove,
   onDeny,
 }: {
   info: AuthorizeInfo
   email: string | null
   submitting: boolean
+  error: string | null
   onApprove: () => void
   onDeny: () => void
 }) {
@@ -312,6 +298,7 @@ function ConsentCard({
             </div>
           )}
 
+          {error && <div role="alert" className="mt-5 text-[13px] text-starlight">{error}。请重新选择同意或拒绝以重试。</div>}
           {/* 操作按钮 */}
           <div className="mt-9 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
             <Button
@@ -322,7 +309,7 @@ function ConsentCard({
               className="flex-1"
               leading={<Check size={14} weight="bold" />}
             >
-              {submitting ? "正在授权…" : "同意授权"}
+              {submitting ? "正在提交…" : "同意授权"}
             </Button>
             <Button
               variant="ghost"
@@ -392,43 +379,6 @@ function SignInToAuthorize({
 }
 
 // ============================================================================
-// 拒绝授权
-// ============================================================================
-
-function AuthorizationDenied({
-  clientName,
-  onBack,
-  onRetry,
-}: {
-  clientName: string
-  onBack: () => void
-  onRetry: () => void
-}) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-      className="relative w-full max-w-[480px]"
-    >
-      <div className="relative glass-strong rounded-3xl p-8 md:p-10 overflow-hidden card-noise text-center">
-        <div className="text-mono-cosmic text-bone/45 mb-5">授权已拒绝</div>
-        <h1 className="text-display text-[clamp(1.625rem,3.2vw,2.125rem)] leading-[1.15] text-bone mb-4">
-          您拒绝了<span className="italic font-light text-starlight/90">本次授权</span>
-        </h1>
-        <p className="text-bone/55 text-[14px] leading-[1.85] font-light max-w-[40ch] mx-auto mb-7">
-          您的账户未被改变。「{clientName}」将无法访问您的 StarlightMail。
-        </p>
-        <div className="flex items-center justify-center gap-3">
-          <Button variant="inverted" size="lg" onClick={onBack}>回到夜空</Button>
-          <Button variant="ghost" size="lg" onClick={onRetry}>重新考虑</Button>
-        </div>
-      </div>
-    </motion.div>
-  )
-}
-
-// ============================================================================
 // 加载状态
 // ============================================================================
 
@@ -456,7 +406,7 @@ function ConsentLoading() {
 // 错误状态
 // ============================================================================
 
-function ConsentError({ message, onBack }: { message: string; onBack: () => void }) {
+function ConsentError({ message, onBack, onRetry }: { message: string; onBack: () => void; onRetry?: () => void }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 16 }}
@@ -470,12 +420,13 @@ function ConsentError({ message, onBack }: { message: string; onBack: () => void
           这次授权请求{" "}
           <span className="italic font-light text-starlight/90">没有成行</span>
         </h1>
-        <p className="text-bone/55 text-[14px] leading-[1.85] font-light max-w-[40ch] mx-auto mb-7">
+        <p role="alert" className="text-bone/55 text-[14px] leading-[1.85] font-light max-w-[40ch] mx-auto mb-7">
           {message}
         </p>
-        <Button variant="inverted" size="lg" onClick={onBack}>
-          回到夜空
-        </Button>
+        <div className="flex flex-wrap justify-center gap-3">
+          {onRetry && <Button variant="inverted" size="lg" onClick={onRetry}>重试加载授权信息</Button>}
+          <Button variant="ghost" size="lg" onClick={onBack}>返回首页</Button>
+        </div>
       </div>
     </motion.div>
   )

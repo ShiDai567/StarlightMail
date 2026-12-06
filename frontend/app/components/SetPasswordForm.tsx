@@ -8,48 +8,36 @@ import { Key, Eye, EyeSlash, Check, Warning, ArrowsClockwise, Sparkle } from "@p
 import { Button } from "./Button"
 import { useAuth } from "@/hooks/useAuth"
 import { ApiError } from "@/lib/api"
+import { loginHref, safeReturnPath } from "@/lib/accountNavigation"
 
-interface Props {
-  /** 没传则从 sessionStorage 取 */
-  activationToken?: string
-  /** 没传则从 sessionStorage 取 */
-  email?: string
-  /** 没传则用 10 分钟（与后端 ttl_seconds 一致） */
-  expiresIn?: number
-}
-
-export function SetPasswordForm({ activationToken, email, expiresIn = 600 }: Props) {
+export function SetPasswordForm() {
   const router = useRouter()
   const { activate } = useAuth()
-  const [token, setToken] = useState(activationToken ?? "")
-  const [mail, setMail] = useState(email ?? "")
+  const [token, setToken] = useState("")
+  const [mail, setMail] = useState("")
+  const [destination, setDestination] = useState("/mail")
   const [pwd, setPwd] = useState("")
   const [confirm, setConfirm] = useState("")
   const [showPwd, setShowPwd] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<{ code: "AUTH" | "OTHER"; message: string } | null>(null)
-  const [secondsLeft, setSecondsLeft] = useState<number>(expiresIn)
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
 
   useEffect(() => {
-    if (typeof window === "undefined") return
-    if (!token) {
-      const t = window.sessionStorage.getItem("slm_activation_token")
-      if (t) setToken(t)
+    setToken(window.sessionStorage.getItem("slm_activation_token") ?? "")
+    setMail(window.sessionStorage.getItem("slm_pending_email") ?? "")
+    if (!window.sessionStorage.getItem("slm_activation_token")) {
+      setError({ code: "AUTH", message: "激活信息已失效，请重新登录获取新的激活链接。" })
     }
-    if (!mail) {
-      const e = window.sessionStorage.getItem("slm_pending_email")
-      if (e) setMail(e)
-    }
-  }, [token, mail])
-
-  // 倒计时
-  useEffect(() => {
-    if (secondsLeft <= 0) return
-    const t = window.setInterval(() => {
-      setSecondsLeft((s) => Math.max(0, s - 1))
-    }, 1000)
+    setDestination(safeReturnPath(window.sessionStorage.getItem("slm_activation_redirect")))
+    const deadline = Number(window.sessionStorage.getItem("slm_activation_expires_at")) || 0
+    const tick = () => setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)))
+    tick()
+    const t = window.setInterval(tick, 1000)
     return () => window.clearInterval(t)
-  }, [secondsLeft])
+  }, [])
+
+  const remaining = secondsLeft ?? 0
 
   const strength = useMemo(() => scoreStrength(pwd), [pwd])
   const canSubmit =
@@ -57,12 +45,12 @@ export function SetPasswordForm({ activationToken, email, expiresIn = 600 }: Pro
     token.length > 0 &&
     pwd.length >= 8 &&
     pwd === confirm &&
-    secondsLeft > 0
+    remaining > 0
 
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!canSubmit) {
-      if (secondsLeft <= 0) {
+      if (remaining <= 0) {
         setError({ code: "AUTH", message: "激活链接已过期，请重新登录" })
       } else if (pwd !== confirm) {
         setError({ code: "OTHER", message: "两次密码输入不一致" })
@@ -75,7 +63,7 @@ export function SetPasswordForm({ activationToken, email, expiresIn = 600 }: Pro
     setError(null)
     try {
       await activate(token, pwd)
-      router.push("/mail")
+      router.replace(destination)
     } catch (e) {
       if (e instanceof ApiError && (e.code === "AUTH_FAILED" || e.code === "INVALID_TOKEN")) {
         setError({ code: "AUTH", message: "激活链接无效或已过期，请重新登录" })
@@ -87,8 +75,8 @@ export function SetPasswordForm({ activationToken, email, expiresIn = 600 }: Pro
     }
   }
 
-  const minutes = Math.floor(secondsLeft / 60)
-  const secs = secondsLeft % 60
+  const minutes = Math.floor(remaining / 60)
+  const secs = remaining % 60
 
   return (
     <motion.div
@@ -150,9 +138,9 @@ export function SetPasswordForm({ activationToken, email, expiresIn = 600 }: Pro
               {String(minutes).padStart(2, "0")}:{String(secs).padStart(2, "0")}
             </span>
             <span className="flex-1" />
-            {secondsLeft < 60 && (
+            {secondsLeft !== null && secondsLeft < 60 && (
               <Link
-                href="/auth/login"
+                href={loginHref(destination)}
                 className="text-[11.5px] text-starlight/80 hover:text-starlight transition-colors"
               >
                 重新登录 →
@@ -167,7 +155,7 @@ export function SetPasswordForm({ activationToken, email, expiresIn = 600 }: Pro
               onChange={setPwd}
               show={showPwd}
               onToggle={() => setShowPwd((v) => !v)}
-              disabled={submitting || secondsLeft <= 0}
+              disabled={submitting || remaining <= 0}
               autoFocus
               fieldId="set-pwd-new"
             />
@@ -178,7 +166,7 @@ export function SetPasswordForm({ activationToken, email, expiresIn = 600 }: Pro
               onChange={setConfirm}
               show={showPwd}
               onToggle={() => setShowPwd((v) => !v)}
-              disabled={submitting || secondsLeft <= 0}
+              disabled={submitting || remaining <= 0}
               fieldId="set-pwd-confirm"
             />
             {confirm.length > 0 && confirm !== pwd && (
@@ -220,7 +208,7 @@ export function SetPasswordForm({ activationToken, email, expiresIn = 600 }: Pro
 
           <div className="mt-9 pt-7 border-t border-white/[0.06] flex items-center justify-between text-[12.5px]">
             <Link
-              href="/auth/login"
+              href={loginHref(destination)}
               className="text-bone/45 hover:text-bone transition-colors duration-500"
             >
               ← 回到登录

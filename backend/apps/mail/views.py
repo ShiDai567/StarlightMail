@@ -21,6 +21,7 @@ import logging
 from typing import Optional
 
 from django.http import FileResponse, Http404, JsonResponse
+from django.utils.http import content_disposition_header
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
@@ -56,8 +57,8 @@ def _folder_to_dict(folder: MailFolder) -> dict:
         "path": folder.path,
         "kind": folder.kind,
         "parent_id": folder.parent_id,
-        "unread_count": folder.unread_count,
-        "total_count": folder.total_count,
+        "unread_count": folder.live_unread,
+        "total_count": folder.live_total,
         "uid_validity": folder.uid_validity,
         "uid_next": folder.uid_next,
         "last_synced_at": folder.last_synced_at.isoformat() if folder.last_synced_at else None,
@@ -68,6 +69,7 @@ def _email_summary_to_dict(email: Email) -> dict:
     return {
         "id": email.id,
         "folder_id": email.folder_id,
+        "folder_kind": email.folder.kind,
         "msg_uid": str(email.msg_uid),
         "message_id": email.message_id,
         "from": _format_address(email.from_address, email.from_name),
@@ -75,6 +77,8 @@ def _email_summary_to_dict(email: Email) -> dict:
         "from_name": email.from_name,
         "to": email.to_addresses,
         "cc": email.cc_addresses,
+        "to_recipients": _recipient_addresses(email.to_addresses),
+        "cc_recipients": _recipient_addresses(email.cc_addresses),
         "subject": email.subject or "(无主题)",
         "preview": _make_preview(email),
         "date": email.mail_date.isoformat() if email.mail_date else None,
@@ -84,6 +88,21 @@ def _email_summary_to_dict(email: Email) -> dict:
         "has_attachments": email.has_attachments,
         "size": email.size,
     }
+
+
+def _recipient_addresses(raw):
+    from email.utils import getaddresses
+
+    if not raw:
+        return []
+    if raw.startswith("["):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list) and all(isinstance(item, str) for item in parsed):
+                return [address for _, address in getaddresses(parsed) if address]
+        except ValueError:
+            pass
+    return [address for _, address in getaddresses([raw]) if address]
 
 
 def _format_address(email: str, name: str) -> str:
@@ -119,10 +138,16 @@ class FolderListView(View):
         auth = _auth(request)
         if auth is None:
             return _err("unauthorized", "请先登录", 401)
-        folders = list(
-            MailFolder.objects.filter(user=auth.user).order_by("kind", "path")
-        )
-        return JsonResponse({"folders": [_folder_to_dict(f) for f in folders]})
+        from django.db.models import Count, Q
+
+        folders = MailFolder.objects.filter(user=auth.user).annotate(
+            live_total=Count("emails"),
+            live_unread=Count("emails", filter=Q(emails__is_read=False)),
+        ).order_by("kind", "path")
+        return JsonResponse({
+            "folders": [_folder_to_dict(f) for f in folders],
+            "starred_count": Email.objects.filter(user=auth.user, is_flagged=True).count(),
+        })
 
 
 # ---------------------------------------------------------------------------
@@ -134,6 +159,10 @@ class FolderEmailListView(View):
     """GET /api/v1/mail/folders/<id>/emails"""
 
     def get(self, request, folder_id: int):
+        return self.list_emails(request, folder_id)
+
+    @staticmethod
+    def list_emails(request, folder_id, forced_filter=None):
         auth = _auth(request)
         if auth is None:
             return _err("unauthorized", "请先登录", 401)
@@ -142,18 +171,35 @@ class FolderEmailListView(View):
             page_size = min(int(request.GET.get("page_size", 50)), 200)
         except (TypeError, ValueError):
             return _err("invalid_parameter", "page / page_size 必须是整数", 400)
+        if page < 1 or page_size < 1:
+            return _err("invalid_parameter", "page / page_size 必须大于零", 400)
 
+        query = request.GET.get("q", "").strip()
+        filter_by = request.GET.get("filter", "all")
+        if len(query) > 300 or filter_by not in {"all", "starred", "unread"}:
+            return _err("invalid_parameter", "搜索词过长或筛选参数无效", 400)
+
+        starred_only = forced_filter == "starred"
         mails, total, has_more = IMAPMailService.list_mails(
             user=auth.user, password=auth.imap_password,
             folder_id=folder_id, page=page, page_size=page_size,
+            query=query, filter_by=filter_by,
+            auto_sync=not starred_only, starred_only=starred_only,
         )
-        return JsonResponse({
+        response = JsonResponse({
             "emails": [_email_summary_to_dict(m) for m in mails],
             "total": total,
             "page": page,
             "page_size": page_size,
             "has_more": has_more,
         })
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+
+class StarredEmailListView(View):
+    def get(self, request):
+        return FolderEmailListView.list_emails(request, None, "starred")
 
 
 # ---------------------------------------------------------------------------
@@ -175,6 +221,12 @@ class EmailDetailView(View):
             return _err("not_found", "邮件不存在", 404)
         return JsonResponse({
             **_email_summary_to_dict(email_obj),
+            "reply_to_recipients": _recipient_addresses(email_obj.reply_to_addresses),
+            "bcc_recipients": (
+                _recipient_addresses(email_obj.bcc_addresses)
+                if email_obj.folder.kind == MailFolder.KIND_DRAFTS else []
+            ),
+            "draft_subject": email_obj.subject if email_obj.folder.kind == MailFolder.KIND_DRAFTS else None,
             "body_html": (content.body_html if content else None),
             "body_text": (content.body_text if content else None),
             "attachments": [_attachment_to_dict(a) for a in attachments],
@@ -223,17 +275,14 @@ class AttachmentDownloadView(View):
         except Attachment.DoesNotExist:
             return _err("not_found", "附件不存在", 404)
 
-        if att.storage_path:
-            from pathlib import Path
-            from django.conf import settings
-            file_path = Path(settings.MEDIA_ROOT) / att.storage_path
-            if file_path.exists():
-                return FileResponse(
-                    open(file_path, "rb"),
-                    as_attachment=True,
-                    filename=att.filename,
-                    content_type=att.content_type or "application/octet-stream",
-                )
+        file_path = IMAPMailService._attachment_disk_path(att.storage_path)
+        if file_path and file_path.is_file():
+            return FileResponse(
+                file_path.open("rb"),
+                as_attachment=True,
+                filename=att.filename,
+                content_type=att.content_type or "application/octet-stream",
+            )
 
         attachment_data = IMAPMailService.fetch_attachment(
             user=auth.user,
@@ -247,7 +296,7 @@ class AttachmentDownloadView(View):
                 attachment_data,
                 content_type=att.content_type or "application/octet-stream",
             )
-            response["Content-Disposition"] = f'attachment; filename="{att.filename}"'
+            response["Content-Disposition"] = content_disposition_header(True, att.filename)
             return response
 
         return _err("not_found", "附件数据不可用", 404)
@@ -267,6 +316,23 @@ def _attachment_to_dict(a: Attachment) -> dict:
 # 发送
 # ---------------------------------------------------------------------------
 
+def _compose_payload(request):
+    multipart = request.content_type == "multipart/form-data"
+    data = json.loads(request.POST.get("payload", "{}") if multipart else request.body or b"{}")
+    if not isinstance(data, dict):
+        raise ValueError("请求体必须是 JSON 对象")
+    for key in ("to", "subject", "body"):
+        if key in data and not isinstance(data[key], str):
+            raise ValueError("收件人、主题和正文必须是文本")
+    for key in ("cc", "bcc"):
+        addresses = data.get(key) or []
+        if not isinstance(addresses, list) or not all(isinstance(address, str) for address in addresses):
+            raise ValueError("抄送、密送必须是地址列表")
+    files = request.FILES.getlist("attachments") if multipart else []
+    if len(files) > 20 or sum(file.size for file in files) > 20 * 1024 * 1024:
+        raise ValueError("最多添加 20 个附件，合计不超过 20 MB")
+    return data, [(file.name, file.content_type, file.read()) for file in files]
+
 @method_decorator(csrf_exempt, name="dispatch")
 class SendMailView(View):
     """POST /api/v1/mail/send"""
@@ -276,9 +342,9 @@ class SendMailView(View):
         if auth is None:
             return _err("unauthorized", "请先登录", 401)
         try:
-            data = json.loads(request.body or b"{}")
-        except json.JSONDecodeError:
-            return _err("invalid_json", "请求体不是合法 JSON", 400)
+            data, attachments = _compose_payload(request)
+        except ValueError as e:
+            return _err("invalid_json", str(e), 400)
         to = (data.get("to") or "").strip()
         subject = (data.get("subject") or "").strip()
         body = (data.get("body") or "").strip()
@@ -297,6 +363,7 @@ class SendMailView(View):
                 body=body,
                 cc_emails=cc or None,
                 bcc_emails=bcc or None,
+                **({"attachments": attachments} if attachments else {}),
             )
         except Exception as e:
             logger.exception("SMTP send failed: %s", e)
@@ -323,31 +390,41 @@ class SaveDraftView(View):
         if auth is None:
             return _err("unauthorized", "请先登录", 401)
         try:
-            data = json.loads(request.body or b"{}")
-        except json.JSONDecodeError:
-            return _err("invalid_json", "请求体不是合法 JSON", 400)
+            data, attachments = _compose_payload(request)
+            draft_id = data.get("draft_id")
+            if draft_id is not None and (type(draft_id) is not int or draft_id < 1):
+                raise ValueError("草稿编号无效")
+        except ValueError as e:
+            return _err("invalid_json", str(e), 400)
 
         to = (data.get("to") or "").strip()
         subject = (data.get("subject") or "").strip()
-        body = (data.get("body") or "").strip()
+        body = data.get("body") or ""
+
+        draft = None
+        if draft_id is not None:
+            draft = Email.objects.select_related("folder").filter(
+                pk=draft_id, user=auth.user, folder__kind=MailFolder.KIND_DRAFTS,
+            ).first()
+            if draft is None:
+                return _err("not_found", "原草稿不存在，编辑内容仍可另存", 404)
 
         # 允许保存空草稿
-        ok = IMAPMailService.save_draft(
-            email=auth.email,
+        saved = IMAPMailService.save_draft(
+            user=auth.user,
             password=auth.imap_password,
             to=to,
             subject=subject,
             body=body,
+            cc=data.get("cc"),
+            bcc=data.get("bcc"),
+            attachments=attachments,
+            draft=draft,
         )
-        if not ok:
+        if not saved:
             return _err("draft_save_failed", "草稿保存失败", 500)
 
-        draft_uid = IMAPMailService.get_last_draft_uid(
-            email=auth.email,
-            password=auth.imap_password,
-        ) if hasattr(IMAPMailService, "get_last_draft_uid") else None
-
-        return JsonResponse({"ok": True, "draft_id": draft_uid, "msg_uid": draft_uid})
+        return JsonResponse({"ok": True, "draft_id": getattr(saved, "id", None)})
 
 
 # ---------------------------------------------------------------------------
@@ -396,9 +473,6 @@ class EmailReadView(View):
             email_obj = Email.objects.get(pk=email_id, user=auth.user)
         except Email.DoesNotExist:
             return _err("not_found", "邮件不存在", 404)
-        email_obj.is_read = is_read
-        email_obj.save(update_fields=["is_read"])
-
         # 同步 IMAP \Seen 标记
         try:
             IMAPMailService.set_flag_imap(
@@ -411,6 +485,10 @@ class EmailReadView(View):
             )
         except Exception as e:
             logger.warning("IMAP read sync failed for %s: %s", email_id, e)
+            return _err("imap_flag_failed", "标记已读失败，请重试", 502)
+
+        email_obj.is_read = is_read
+        email_obj.save(update_fields=["is_read"])
 
         # 刷新文件夹 unread_count
         folder = email_obj.folder
@@ -439,9 +517,6 @@ class EmailFlagView(View):
             email_obj = Email.objects.get(pk=email_id, user=auth.user)
         except Email.DoesNotExist:
             return _err("not_found", "邮件不存在", 404)
-        email_obj.is_flagged = flagged
-        email_obj.save(update_fields=["is_flagged"])
-
         # 同步 IMAP \Flagged 标记
         try:
             IMAPMailService.set_flag_imap(
@@ -454,6 +529,10 @@ class EmailFlagView(View):
             )
         except Exception as e:
             logger.warning("IMAP flag sync failed for %s: %s", email_id, e)
+            return _err("imap_flag_failed", "修改星标失败，请重试", 502)
+
+        email_obj.is_flagged = flagged
+        email_obj.save(update_fields=["is_flagged"])
 
         return JsonResponse({"ok": True, "is_flagged": email_obj.is_flagged})
 

@@ -3,6 +3,7 @@
 import { motion } from "motion/react"
 import { Check } from "@phosphor-icons/react"
 import { Button } from "./Button"
+import { membershipContact } from "@/lib/accountNavigation"
 
 const tiers = [
   {
@@ -19,7 +20,7 @@ const tiers = [
     ],
     accent: false,
     cta: "开始写信",
-    href: "/auth/login",
+    href: "/mail?compose=1",
   },
   {
     name: "会员",
@@ -35,7 +36,7 @@ const tiers = [
     ],
     accent: true,
     cta: "申请入会",
-    href: "/auth/login",
+    href: membershipContact,
   },
   {
     name: "通讯会员",

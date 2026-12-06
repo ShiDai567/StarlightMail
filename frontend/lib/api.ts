@@ -265,6 +265,20 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
   return payload as T
 }
 
+export async function requestBlob(path: string): Promise<Blob> {
+  const token = getToken()
+  if (!token) throw new Error("登录已过期，请重新登录")
+  const response = await fetch(buildUrl(API_BASE, path), {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(30000),
+  })
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null)
+    throw new Error(detail?.message || `下载失败 (${response.status})`)
+  }
+  return response.blob()
+}
+
 function mapStatusToCode(status: number, errorCode?: string): ApiErrorCode {
   if (status === 401) {
     if (errorCode === "invalid_client" || errorCode === "invalid_grant") return "AUTH_FAILED"

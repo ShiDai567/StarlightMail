@@ -17,6 +17,9 @@ export interface Attachment {
 }
 
 export interface Email {
+  toRecipients?: string[]
+  ccRecipients?: string[]
+  replyToRecipients?: string[]
   id: string
   folder: Exclude<FolderId, "starred">
   /** 后端 folder.id（用于精确定位） */

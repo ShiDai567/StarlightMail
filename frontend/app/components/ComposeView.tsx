@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react"
 import { motion, useReducedMotion } from "motion/react"
 import { PaperPlaneTilt, X, Paperclip, TextT, Warning, ArrowsClockwise, CaretDown, CaretUp } from "@phosphor-icons/react"
 import { mailApi } from "@/lib/mailApi"
@@ -12,7 +12,11 @@ interface Props {
   initialTo?: string
   initialSubject?: string
   initialBody?: string
+  initialCc?: string
+  initialBcc?: string
+  initialAttachments?: File[]
   draftId?: string
+  ref?: Ref<{ saveAndClose: (then?: () => void) => void }>
 }
 
 export function ComposeView({
@@ -21,16 +25,20 @@ export function ComposeView({
   initialTo = "",
   initialSubject = "",
   initialBody = "",
+  initialCc = "",
+  initialBcc = "",
+  initialAttachments = [],
   draftId,
+  ref,
 }: Props) {
   const reduce = useReducedMotion()
   const [to, setTo] = useState(initialTo)
   const [subject, setSubject] = useState(initialSubject)
   const [body, setBody] = useState(initialBody)
-  const [cc, setCc] = useState("")
-  const [bcc, setBcc] = useState("")
-  const [showCcBcc, setShowCcBcc] = useState(false)
-  const [attachments, setAttachments] = useState<File[]>([])
+  const [cc, setCc] = useState(initialCc)
+  const [bcc, setBcc] = useState(initialBcc)
+  const [showCcBcc, setShowCcBcc] = useState(Boolean(initialCc || initialBcc))
+  const [attachments, setAttachments] = useState<File[]>(initialAttachments)
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -44,39 +52,53 @@ export function ComposeView({
 
   // 用 ref 保持最新回调，避免 effect 重挂载
   const handleSendRef = useRef<() => void>(() => {})
-  const onCloseRef = useRef(onClose)
-  onCloseRef.current = onClose
-
-  // 关闭时保存草稿（静默，不阻塞关闭）
   const [savingDraft, setSavingDraft] = useState(false)
+  const busy = useRef(false)
+  const sentTimer = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (sentTimer.current !== null) window.clearTimeout(sentTimer.current)
+  }, [])
 
-  const saveDraftAndClose = useRef<() => void>(() => {})
-  saveDraftAndClose.current = async () => {
-    if (sent) {
-      onCloseRef.current()
+  const payload = () => ({
+    to: to.trim(), subject: subject.trim(), body,
+    cc: cc.split(",").map((address) => address.trim()).filter(Boolean),
+    bcc: bcc.split(",").map((address) => address.trim()).filter(Boolean),
+    attachments,
+  })
+  const dirty = to !== initialTo || subject !== initialSubject || body !== initialBody ||
+    cc !== initialCc || bcc !== initialBcc || attachments !== initialAttachments && (attachments.length > 0 || initialAttachments.length > 0)
+  const saveDraftAndClose = useRef<(then?: () => void) => void>(() => {})
+  saveDraftAndClose.current = async (then = onClose) => {
+    if (busy.current) return
+    if (sent || !dirty || (!draftId && !to.trim() && !subject.trim() && !body.trim() && !cc.trim() && !bcc.trim() && !attachments.length)) {
+      then()
       return
     }
-    const hasContent = to.trim() || subject.trim() || body.trim()
-    if (!hasContent) {
-      onCloseRef.current()
-      return
-    }
-    // 保存成功才关闭；失败时留在编辑器里，避免用户在不知情的情况下丢失内容
+    busy.current = true
     setSavingDraft(true)
+    setDraftError(null)
     try {
       await mailApi.saveDraft({
-        to: to.trim(),
-        subject: subject.trim(),
-        body: body.trim(),
+        ...payload(),
+        draft_id: draftId ? Number(draftId) : undefined,
       })
-      onCloseRef.current()
-    } catch {
-      setDraftError("草稿保存失败，内容仍保留在编辑器中。请重试，或手动复制后刷新页面。")
-      window.setTimeout(() => setDraftError(null), 8000)
+      onSent?.()
+      then()
+    } catch (e) {
+      setDraftError(`草稿保存失败，内容仍保留在编辑器中。${e instanceof Error ? e.message : "请重试。"}`)
     } finally {
+      busy.current = false
       setSavingDraft(false)
     }
   }
+  useImperativeHandle(ref, () => ({ saveAndClose: (then) => saveDraftAndClose.current(then) }), [])
+
+  useEffect(() => {
+    if (!dirty || sent) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [dirty, sent])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -93,13 +115,14 @@ export function ComposeView({
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
   const doSend = async () => {
-    if (sending || sent) return
+    if (busy.current || sent) return
     if (!to.trim()) {
       setError("请填写收件人")
       return
     }
     const recipients = to.split(",").map((s) => s.trim()).filter(Boolean)
-    const invalidRecipients = recipients.filter((r) => !EMAIL_RE.test(r))
+    const message = payload()
+    const invalidRecipients = [...recipients, ...message.cc, ...message.bcc].filter((r) => !EMAIL_RE.test(r))
     if (invalidRecipients.length > 0) {
       setError(`收件人格式不正确: ${invalidRecipients.join(", ")}`)
       return
@@ -108,27 +131,24 @@ export function ComposeView({
       setError("主题与正文不能为空")
       return
     }
+    busy.current = true
     setSending(true)
     setError(null)
     try {
-      const payload: Parameters<typeof mailApi.send>[0] = {
-        to: to.trim(),
-        subject: subject.trim(),
-        body,
-        cc: cc.trim() ? cc.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
-        bcc: bcc.trim() ? bcc.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
-      }
-      if (attachments.length > 0) {
-        payload.attachments = attachments
-      }
-      await mailApi.send(payload)
+      await mailApi.send(message)
+      setSent(true)
       // 发送成功后删除原草稿
       if (draftId) {
-        mailApi.move(Number(draftId), "trash").catch(() => {})
+        try {
+          await mailApi.move(Number(draftId), "trash")
+        } catch {
+          setError("邮件已发送。原草稿未能移至废纸篓，请在草稿箱手动清理。")
+          onSent?.()
+          return
+        }
       }
-      setSent(true)
       onSent?.()
-      window.setTimeout(onClose, 900)
+      sentTimer.current = window.setTimeout(onClose, 900)
     } catch (e) {
       if (e instanceof ApiError) {
         if (e.code === "INVALID_TOKEN" || e.code === "AUTH_FAILED") {
@@ -140,6 +160,7 @@ export function ComposeView({
         setError("发送失败，请稍后重试")
       }
     } finally {
+      busy.current = false
       setSending(false)
     }
   }
@@ -150,7 +171,7 @@ export function ComposeView({
     doSend()
   }
 
-  const btnDisabled = sending || sent
+  const btnDisabled = sending || sent || savingDraft
 
   return (
     <motion.div
@@ -212,7 +233,7 @@ export function ComposeView({
           value={subject}
           onChange={(e) => setSubject(e.target.value)}
           placeholder="新邮件"
-          disabled={sent}
+          disabled={btnDisabled}
           className="w-full bg-transparent text-display italic font-light text-bone placeholder:text-bone/25 focus:outline-none text-[clamp(1.75rem,3.6vw,2.625rem)] leading-[1.15] tracking-[-0.025em] mb-8 disabled:opacity-60"
           style={{ fontWeight: 300 }}
         />
@@ -226,7 +247,7 @@ export function ComposeView({
             placeholder="name@…"
             inputRef={toRef}
             mono
-            disabled={sent}
+            disabled={btnDisabled}
             fieldId="compose-to"
           />
           {showCcBcc && (
@@ -237,7 +258,7 @@ export function ComposeView({
                 onChange={setCc}
                 placeholder="cc1@…, cc2@…"
                 mono
-                disabled={sent}
+                disabled={btnDisabled}
                 fieldId="compose-cc"
               />
               <Field
@@ -246,7 +267,7 @@ export function ComposeView({
                 onChange={setBcc}
                 placeholder="bcc1@…, bcc2@…"
                 mono
-                disabled={sent}
+                disabled={btnDisabled}
                 fieldId="compose-bcc"
               />
             </>
@@ -268,7 +289,7 @@ export function ComposeView({
           value={body}
           onChange={(e) => setBody(e.target.value)}
           placeholder="开始书写……"
-          disabled={sent}
+          disabled={btnDisabled}
           className="w-full min-h-[50vh] bg-transparent text-bone/85 placeholder:text-bone/25 focus:outline-none resize-none text-[15px] leading-[1.78] font-light disabled:opacity-60"
         />
 
@@ -315,7 +336,7 @@ export function ComposeView({
                 e.target.value = ""
               }}
               className="hidden"
-              disabled={sent}
+              disabled={btnDisabled}
             />
           </label>
           <span className="inline-flex items-center gap-2">
@@ -336,7 +357,7 @@ export function ComposeView({
                   type="button"
                   onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
                   className="text-bone/30 hover:text-bone transition-colors duration-300"
-                  disabled={sent}
+                  disabled={btnDisabled}
                   aria-label={`移除 ${file.name}`}
                 >
                   <X size={9} weight="bold" />

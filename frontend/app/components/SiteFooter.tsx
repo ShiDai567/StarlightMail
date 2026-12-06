@@ -1,4 +1,6 @@
 import Link from "next/link"
+import { BrandMark } from "./BrandMark"
+import { membershipContact } from "@/lib/accountNavigation"
 
 const cols: { title: string; items: { label: string; href: string }[] }[] = [
   {
@@ -24,7 +26,7 @@ const cols: { title: string; items: { label: string; href: string }[] }[] = [
     items: [
       { label: "登录", href: "/auth/login" },
       { label: "凭证台", href: "/oauth" },
-      { label: "申请入会", href: "#" },
+      { label: "申请入会", href: membershipContact },
       { label: "客席提名", href: "#" },
       { label: "联系编辑", href: "mailto:editor@nocturne.journal" },
     ],
@@ -38,16 +40,7 @@ export function SiteFooter() {
         <div className="grid grid-cols-1 md:grid-cols-[1.4fr_1fr_1fr_1fr] gap-12 md:gap-10 mb-16">
           <div className="max-w-[28ch]">
             <Link href="/" className="flex items-center gap-2.5 group">
-              <span className="relative w-6 h-6 flex items-center justify-center">
-                <span className="absolute inset-0 rounded-full bg-starlight/20 blur-md group-hover:bg-starlight/40 transition-all duration-700" />
-                <svg viewBox="0 0 24 24" className="relative w-4 h-4 text-starlight">
-                  <path
-                    d="M12 2 L13.5 9 L20 10.5 L13.5 12 L12 19 L10.5 12 L4 10.5 L10.5 9 Z"
-                    fill="currentColor"
-                    opacity="0.9"
-                  />
-                </svg>
-              </span>
+              <BrandMark />
               <span className="text-display text-lg text-bone tracking-tight">
                 StarlightMail
               </span>

@@ -2,6 +2,7 @@ import Link from "next/link"
 import { Nebula } from "../../components/Nebula"
 import { StarField } from "../../components/StarField"
 import { AdminLoginForm } from "../../components/AdminLoginForm"
+import { BrandMark } from "../../components/BrandMark"
 
 export default function AdminLoginPage() {
   return (
@@ -11,16 +12,7 @@ export default function AdminLoginPage() {
 
       <header className="relative z-10 h-16 md:h-[68px] px-5 md:px-10 flex items-center">
         <Link href="/" className="flex items-center gap-2.5 group">
-          <span className="relative w-6 h-6 flex items-center justify-center">
-            <span className="absolute inset-0 rounded-full bg-starlight/20 blur-md group-hover:bg-starlight/40 transition-all duration-700" />
-            <svg viewBox="0 0 24 24" className="relative w-4 h-4 text-starlight" aria-label="StarlightMail">
-              <path
-                d="M12 2 L13.5 9 L20 10.5 L13.5 12 L12 19 L10.5 12 L4 10.5 L10.5 9 Z"
-                fill="currentColor"
-                opacity="0.9"
-              />
-            </svg>
-          </span>
+          <BrandMark />
           <span className="text-display text-lg text-bone tracking-tight">
             StarlightMail
           </span>

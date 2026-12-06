@@ -15,6 +15,7 @@ from .views import (
     FolderListView,
     SaveDraftView,
     SendMailView,
+    StarredEmailListView,
     SyncMailView,
 )
 
@@ -24,6 +25,7 @@ urlpatterns = [
     path("folders/<int:folder_id>/emails", FolderEmailListView.as_view(), name="mail_folder_emails"),
 
     # 邮件
+    path("emails/starred", StarredEmailListView.as_view(), name="mail_starred_emails"),
     path("emails/<int:email_id>", EmailDetailView.as_view(), name="mail_email_detail"),
     path("emails/<int:email_id>/content", EmailContentView.as_view(), name="mail_email_content"),
     path("emails/<int:email_id>/attachments/<int:attachment_id>", AttachmentDownloadView.as_view(), name="mail_attachment_download"),

@@ -29,9 +29,6 @@ export const metadata: Metadata = {
   title: "StarlightMail — 一封慢慢读的信",
   description:
     "StarlightMail —— 一款在夜空中慢慢读、慢慢写的网页邮箱。",
-  icons: {
-    icon: "/star.svg",
-  },
 }
 
 export default function RootLayout({

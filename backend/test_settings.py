@@ -4,6 +4,15 @@
 使用 SQLite 内存数据库，避免测试依赖外部 PostgreSQL。
 """
 
+import os
+from pathlib import Path
+
+# Tests must not depend on a developer's deployment config or CI secrets.
+os.environ.setdefault("SECRET_KEY", "starlightmail-test-only-secret-key")
+os.environ["STARLIGHT_CONFIG_PATH"] = str(
+    Path(__file__).resolve().parent / "test_config.yaml"
+)
+
 from core.settings import *
 
 # 覆盖数据库配置为 SQLite 内存模式

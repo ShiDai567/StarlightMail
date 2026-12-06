@@ -33,7 +33,7 @@
  *  Attachment    { id, filename, content_type, file_size, content_id }
  */
 
-import { request, requestUpload } from "./api"
+import { request, requestBlob, requestUpload } from "./api"
 import type { Email, FolderId } from "@/app/data"
 
 // ---------------------------------------------------------------------------
@@ -72,6 +72,9 @@ export interface EmailSummary {
   from_name: string
   to: string
   cc: string | null
+  to_recipients?: string[]
+  cc_recipients?: string[]
+  folder_kind?: FolderKind
   subject: string
   preview: string
   date: string
@@ -94,6 +97,9 @@ export interface EmailDetail extends EmailSummary {
   body_html: string | null
   body_text: string | null
   attachments: Attachment[]
+  reply_to_recipients?: string[]
+  bcc_recipients?: string[]
+  draft_subject?: string | null
 }
 
 export interface SendResult {
@@ -135,6 +141,7 @@ export interface LoginPendingResponse {
   activation_token: string
   next: "set_password"
   expires_in: number
+  expires_at?: string | null
 }
 
 export type LoginResponse = LoginActiveResponse | LoginPendingResponse
@@ -198,23 +205,44 @@ export const authApi = {
 // 邮件
 // ---------------------------------------------------------------------------
 
+export interface ComposePayload {
+  to: string
+  subject: string
+  body: string
+  cc?: string[]
+  bcc?: string[]
+  attachments?: File[]
+}
+
+function submitMessage<T>(path: string, { attachments, ...payload }: ComposePayload & { draft_id?: number }) {
+  if (!attachments?.length) return request<T>(path, { method: "POST", body: payload })
+  const form = new FormData()
+  form.append("payload", JSON.stringify(payload))
+  for (const file of attachments) form.append("attachments", file)
+  return requestUpload<T>(path, form)
+}
+
 export const mailApi = {
   listFolders() {
-    return request<{ folders: MailFolder[] }>("/mail/folders")
+    return request<{ folders: MailFolder[]; starred_count?: number }>("/mail/folders")
   },
 
   listFolderEmails(
-    folderId: number,
-    opts: { page?: number; pageSize?: number } = {}
+    folderId: number | "starred",
+    opts: { page?: number; pageSize?: number; q?: string; filter?: string } = {}
   ) {
     return request<FolderEmailsResult>(
-      `/mail/folders/${folderId}/emails`,
-      { query: { page: opts.page ?? 1, page_size: opts.pageSize ?? 50 } }
+      folderId === "starred" ? "/mail/emails/starred" : `/mail/folders/${folderId}/emails`,
+      { query: { page: opts.page ?? 1, page_size: opts.pageSize ?? 50, q: opts.q || undefined, filter: opts.filter } }
     )
   },
 
   getMessage(id: number) {
     return request<EmailDetail>(`/mail/emails/${id}`)
+  },
+
+  getAttachment(id: number, attachmentId: number) {
+    return requestBlob(`/mail/emails/${id}/attachments/${attachmentId}`)
   },
 
   getMessageContent(id: number) {
@@ -225,24 +253,8 @@ export const mailApi = {
     }>(`/mail/emails/${id}/content`)
   },
 
-  send(payload: {
-    to: string
-    subject: string
-    body: string
-    cc?: string[]
-    bcc?: string[]
-    attachments?: File[]
-  }) {
-    const { attachments, ...jsonPayload } = payload
-    if (attachments && attachments.length > 0) {
-      const formData = new FormData()
-      formData.append("payload", JSON.stringify(jsonPayload))
-      for (const file of attachments) {
-        formData.append("attachments", file)
-      }
-      return requestUpload<SendResult>("/mail/send", formData)
-    }
-    return request<SendResult>("/mail/send", { method: "POST", body: jsonPayload })
+  send(payload: ComposePayload) {
+    return submitMessage<SendResult>("/mail/send", payload)
   },
 
   sync() {
@@ -270,11 +282,8 @@ export const mailApi = {
     )
   },
 
-  saveDraft(payload: { to: string; subject: string; body: string }) {
-    return request<{ ok: boolean; draft_id?: number; msg_uid?: string }>("/mail/drafts", {
-      method: "POST",
-      body: payload,
-    })
+  saveDraft(payload: ComposePayload & { draft_id?: number }) {
+    return submitMessage<{ ok: boolean; draft_id: number }>("/mail/drafts", payload)
   },
 }
 
@@ -365,13 +374,15 @@ export function summaryToEmail(
   const { date, stamp } = formatMailDate(s.mail_date || s.date)
   return {
     id: String(s.id),
-    folder: folder === "starred" ? "inbox" : (folder as Exclude<FolderId, "starred">),
+    folder: s.folder_kind ? folderKindToFolderId(s.folder_kind) as Email["folder"] : folder === "starred" ? "inbox" : folder,
     folderId: s.folder_id,
     starred: s.is_flagged,
     unread: !s.is_read,
     labels: [],
     from: { name, email, initials },
     to: s.to ?? "",
+    toRecipients: s.to_recipients,
+    ccRecipients: s.cc_recipients,
     subject: s.subject || "(无主题)",
     preview: s.preview || "",
     body: [],
@@ -390,6 +401,7 @@ export function detailToEmail(d: EmailDetail, folder: FolderId): Email {
   const text = (d.body_text ?? "").trim() || stripHtml(html)
   return {
     ...base,
+    replyToRecipients: d.reply_to_recipients,
     to: d.to ?? "",
     bodyHtml: html,
     bodyText: text,

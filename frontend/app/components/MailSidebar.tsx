@@ -105,18 +105,6 @@ export function MailSidebar({
 
   return (
     <>
-      <div className="md:hidden absolute top-4 left-4 z-50">
-        <button
-          onClick={() => setMobileOpen(true)}
-          aria-label="打开侧边栏"
-          className="w-10 h-10 rounded-full border border-white/[0.06] bg-white/[0.02] text-bone/60 flex items-center justify-center"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 12h18M3 6h18M3 18h18"/>
-          </svg>
-        </button>
-      </div>
-
       <div className="hidden md:block h-full">
         <SidebarPanel {...sidebarProps} />
       </div>

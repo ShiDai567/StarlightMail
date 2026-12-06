@@ -119,6 +119,8 @@ export function useAuth() {
     if (res.status === "pending") {
       window.sessionStorage.setItem("slm_activation_token", res.activation_token)
       window.sessionStorage.setItem("slm_pending_email", res.email)
+      const serverDeadline = Date.parse(res.expires_at ?? "")
+      window.sessionStorage.setItem("slm_activation_expires_at", String(Number.isFinite(serverDeadline) ? serverDeadline : Date.now() + res.expires_in * 1000))
       return res
     }
     const exp = Date.now() + res.expires_in * 1000
@@ -156,6 +158,8 @@ export function useAuth() {
       window.localStorage.setItem(STATUS_KEY, "active")
       window.sessionStorage.removeItem("slm_activation_token")
       window.sessionStorage.removeItem("slm_pending_email")
+      window.sessionStorage.removeItem("slm_activation_expires_at")
+      window.sessionStorage.removeItem("slm_activation_redirect")
       setState({
         token: res.access_token,
         email: res.email,
@@ -180,6 +184,8 @@ export function useAuth() {
     window.sessionStorage.removeItem("slm_token")
     window.sessionStorage.removeItem("slm_activation_token")
     window.sessionStorage.removeItem("slm_pending_email")
+    window.sessionStorage.removeItem("slm_activation_expires_at")
+    window.sessionStorage.removeItem("slm_activation_redirect")
     setState({ token: null, email: null, status: null, expiresAt: null })
   }, [])
 

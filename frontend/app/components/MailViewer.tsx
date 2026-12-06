@@ -226,25 +226,7 @@ export function MailViewer({ email, onStar, onBack, onReply, onReplyAll, onForwa
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {email.attachments.map((a) => (
-              <a
-                key={a.name}
-                href={`/api/v1/mail/emails/${email.id}/attachments/${a.id}`}
-                download={a.name}
-                className="group glass rounded-xl p-4 flex items-center gap-3 hover:border-starlight/30 transition-colors duration-500"
-              >
-                <div className="w-10 h-10 rounded-lg border border-white/10 flex items-center justify-center text-bone/60 group-hover:text-starlight group-hover:border-starlight/30 transition-colors duration-500">
-                  <Paperclip size={15} weight="light" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-[13px] text-bone truncate">{a.name}</div>
-                  <div className="text-mono-cosmic text-bone/30 mt-0.5">{a.size}</div>
-                </div>
-                <DownloadSimple
-                  size={15}
-                  weight="light"
-                  className="text-bone/40 group-hover:text-starlight transition-colors duration-500"
-                />
-              </a>
+              <AttachmentButton key={a.id ?? a.name} emailId={email.id} attachment={a} />
             ))}
           </div>
         </div>
@@ -265,6 +247,45 @@ export function MailViewer({ email, onStar, onBack, onReply, onReplyAll, onForwa
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+function AttachmentButton({ emailId, attachment }: { emailId: string; attachment: NonNullable<Email["attachments"]>[number] }) {
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const download = async () => {
+    if (attachment.id == null) return
+    setLoading(true)
+    setError(null)
+    try {
+      const url = URL.createObjectURL(await mailApi.getAttachment(Number(emailId), attachment.id))
+      const link = document.createElement("a")
+      link.href = url
+      link.download = attachment.name
+      document.body.append(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "下载失败")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="min-w-0">
+      <button type="button" onClick={download} disabled={loading || attachment.id == null}
+        className="group w-full text-left glass rounded-xl p-4 flex items-center gap-3 hover:border-starlight/30 disabled:opacity-60">
+        <Paperclip size={15} weight="light" className="shrink-0 text-bone/60" />
+        <span className="flex-1 min-w-0">
+          <span className="block text-[13px] text-bone truncate">{attachment.name}</span>
+          <span className="block text-[11px] text-bone/55">{loading ? "下载中…" : error ? "重试下载" : attachment.size}</span>
+        </span>
+        <DownloadSimple size={15} weight="light" className="shrink-0 text-bone/60" />
+      </button>
+      {error && <p role="alert" className="mt-2 text-[12px] text-starlight">{error}</p>}
     </div>
   )
 }

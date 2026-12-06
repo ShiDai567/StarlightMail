@@ -17,10 +17,12 @@ interface Props {
   filter: "all" | "unread" | "starred"
   onFilter: (f: "all" | "unread" | "starred") => void
   onSelect: (id: string) => void
-  onStar: (id: string) => void
+  onStar: (id: string, starred: boolean) => void
   folder: FolderId
   activeLabel: LabelId | null
   loading?: boolean
+  error?: boolean
+  searching?: boolean
   loadingMore?: boolean
   hasMore?: boolean
   total?: number
@@ -48,6 +50,8 @@ export function MailList({
   folder,
   activeLabel,
   loading = false,
+  error = false,
+  searching = false,
   loadingMore = false,
   hasMore = false,
   total = 0,
@@ -58,9 +62,7 @@ export function MailList({
     ? labels[activeLabel].name
     : folderTitle[folder]
 
-  // starred 视图的 total 实际是 inbox total（数据源），与"已加星标"数量含义不同，
-  // 这里统一不展示，避免误导。
-  const showTotal = total > 0 && folder !== "starred"
+  const showTotal = total > 0 && !activeLabel
   const showProgress = showTotal && total > items.length
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
@@ -138,10 +140,10 @@ export function MailList({
         ) : items.length === 0 ? (
           <div className="px-6 py-20 text-center">
             <div className="text-display italic font-light text-bone/60 text-lg mb-2">
-              没有邮件。
+              {error ? "邮件暂未加载。" : activeLabel ? "已加载邮件中没有匹配标签的邮件。" : searching || filter !== "all" ? "没有匹配的邮件。" : "没有邮件。"}
             </div>
             <p className="text-bone/40 text-[12.5px] leading-relaxed">
-              换个文件夹，或清空搜索。
+              {error ? "可重试加载。" : searching ? "当前搜索范围为此视图，可修改或清空搜索词。" : null}
             </p>
           </div>
         ) : (
@@ -154,21 +156,22 @@ export function MailList({
                   index={i}
                   active={email.id === selectedId}
                   onSelect={() => onSelect(email.id)}
-                  onStar={() => onStar(email.id)}
+                  onStar={() => onStar(email.id, email.starred)}
                 />
               ))}
             </ul>
-            {(hasMore || loadingMore) && onLoadMore && (
-              <LoadMore
-                loadingMore={loadingMore}
-                loaded={items.length}
-                total={total}
-                showTotal={showTotal}
-                onLoadMore={onLoadMore}
-                scrollRef={scrollRef}
-              />
-            )}
           </>
+        )}
+        {!loading && (hasMore || loadingMore) && onLoadMore && (
+          <LoadMore
+            loadingMore={loadingMore}
+            autoLoad={!error}
+            loaded={items.length}
+            total={total}
+            showTotal={showTotal}
+            onLoadMore={onLoadMore}
+            scrollRef={scrollRef}
+          />
         )}
       </div>
     </section>
@@ -183,6 +186,7 @@ export function MailList({
  */
 function LoadMore({
   loadingMore,
+  autoLoad,
   loaded,
   total,
   showTotal,
@@ -190,6 +194,7 @@ function LoadMore({
   scrollRef,
 }: {
   loadingMore: boolean
+  autoLoad: boolean
   loaded: number
   total: number
   showTotal: boolean
@@ -205,7 +210,7 @@ function LoadMore({
   useEffect(() => {
     const el = triggerRef.current
     const root = scrollRef.current
-    if (!el) return
+    if (!el || !autoLoad) return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting && !loadingMore) {
@@ -221,7 +226,7 @@ function LoadMore({
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [loadingMore, scrollRef])
+  }, [autoLoad, loadingMore, scrollRef])
 
   return (
     <div

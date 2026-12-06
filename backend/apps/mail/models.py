@@ -125,6 +125,22 @@ class MailFolder(models.Model):
         return f"{self.user_id}::{self.path}"
 
 
+class RetiredDraftRevision(models.Model):
+    """An obsolete IMAP draft UID awaiting cleanup after a committed edit."""
+
+    folder = models.ForeignKey(MailFolder, on_delete=models.CASCADE)
+    uid_validity = models.BigIntegerField()
+    uid = models.BigIntegerField()
+
+    class Meta:
+        db_table = "mail_retired_draft_revisions"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["folder", "uid_validity", "uid"], name="uniq_retired_draft_uid"
+            ),
+        ]
+
+
 # ---------------------------------------------------------------------------
 # Email
 # ---------------------------------------------------------------------------
@@ -183,6 +199,7 @@ class Email(models.Model):
     bcc_addresses = models.TextField(
         null=True, blank=True, verbose_name="密送人列表"
     )
+    reply_to_addresses = models.TextField(blank=True, default="")
 
     subject = models.TextField(
         blank=True, default="", verbose_name="主题"

@@ -55,15 +55,17 @@ class TestLoginWithIMAPCredentials:
         user = User.objects.create(
             email_address="active@els.edu.rs",
             imap_password_encrypted=encrypt("password123"),
-            webmail_password_hash=make_password("password123"),
+            webmail_password_hash=make_password("different-web-password"),
             status=User.STATUS_ACTIVE,
             is_active=True,
         )
 
-        outcome = login_with_imap_credentials("active@els.edu.rs", "password123")
+        outcome = login_with_imap_credentials("active@els.edu.rs", "different-web-password")
         assert outcome.status == "active"
         assert outcome.session is not None
         assert outcome.activation_token is None
+        mock_get_conn.assert_not_called()
+        assert outcome.session.imap_password_encrypted == user.imap_password_encrypted
 
     @patch("apps.accounts.services.IMAPConnectionPool.get_connection")
     def test_disabled_user_login_raises(self, mock_get_conn):

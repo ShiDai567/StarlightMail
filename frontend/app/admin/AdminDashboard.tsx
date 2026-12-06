@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useCallback, type FormEvent } from "react"
+import { useEffect, useState, useCallback, useRef, type FormEvent } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { motion, AnimatePresence, useReducedMotion } from "motion/react"
@@ -33,70 +33,80 @@ import {
 import { useAdminAuth } from "@/hooks/useAdminAuth"
 import { adminApi, type AdminUser, type AdminOAuthApp, type DashboardStats, type SystemMetrics, type PaginatedUsers } from "@/lib/adminApi"
 import { ApiError } from "@/lib/api"
+import { BrandMark } from "../components/BrandMark"
 import { SCOPE_LABELS } from "@/lib/oauthApi"
 
 type Tab = "overview" | "users" | "oauth" | "metrics"
+
+function useAdminResource<T, Args extends unknown[]>(load: (...args: Args) => Promise<T>) {
+  const [data, setData] = useState<T | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const latest = useRef(0)
+  const args = useRef<Args | null>(null)
+  const run = useCallback(async (...next: Args) => {
+    const id = ++latest.current
+    args.current = next
+    setLoading(true)
+    setError(null)
+    try {
+      const result = await load(...next)
+      if (id === latest.current) setData(result)
+    } catch (e) {
+      if (id === latest.current) setError(e instanceof Error ? e.message : "加载失败")
+    } finally {
+      if (id === latest.current) setLoading(false)
+    }
+  }, [load])
+  const retry = useCallback(() => { if (args.current) void run(...args.current) }, [run])
+  return { data, setData, loading, error, run, retry }
+}
+
+const listUsers = async (page: number, search: string) => ({
+  ...await adminApi.listUsers({ page, pageSize: 20, search }),
+  search,
+})
+const listApps = async () => (await adminApi.listOAuthApps()).data ?? []
+
+function LoadError({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <div role="alert" className="flex items-center gap-3 px-4 py-3 mb-6 rounded-xl border border-starlight/25 text-sm text-bone/80">
+      <Warning size={14} className="shrink-0 text-starlight" />
+      <span className="flex-1">{message}</span>
+      <button onClick={retry} className="text-starlight underline">重试</button>
+    </div>
+  )
+}
 
 export function AdminDashboard() {
   const reduce = useReducedMotion()
   const router = useRouter()
   const { isAuthenticated, hydrated, username, nickname, logout } = useAdminAuth()
   const [tab, setTab] = useState<Tab>("overview")
-  const [stats, setStats] = useState<DashboardStats | null>(null)
-  const [metrics, setMetrics] = useState<SystemMetrics | null>(null)
-  const [users, setUsers] = useState<PaginatedUsers | null>(null)
-  const [oauthApps, setOauthApps] = useState<AdminOAuthApp[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const overview = useAdminResource(adminApi.getDashboard)
+  const metrics = useAdminResource(adminApi.getSystemMetrics)
+  const users = useAdminResource(listUsers)
+  const oauth = useAdminResource(listApps)
+  const { run: loadDashboard } = overview
+  const { run: loadOAuth } = oauth
+  const { run: loadUsers } = users
+  const { run: loadMetrics } = metrics
 
   useEffect(() => {
     if (hydrated && !isAuthenticated) router.replace("/auth/admin-login")
   }, [hydrated, isAuthenticated, router])
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const [d, o] = await Promise.all([adminApi.getDashboard(), adminApi.listOAuthApps()])
-      setStats(d)
-      setOauthApps(o.data ?? [])
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "加载失败")
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  const loadUsers = useCallback(async (page = 1, search = "") => {
-    try {
-      const res = await adminApi.listUsers({ page, pageSize: 20, search })
-      setUsers(res)
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "加载用户列表失败")
-    }
-  }, [])
-
-  const loadMetrics = useCallback(async () => {
-    try {
-      const res = await adminApi.getSystemMetrics()
-      setMetrics(res)
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "加载指标失败")
-    }
-  }, [])
+  useEffect(() => {
+    if (!isAuthenticated) return
+    void loadDashboard()
+    void loadOAuth()
+  }, [isAuthenticated, loadDashboard, loadOAuth])
 
   useEffect(() => {
     if (!isAuthenticated) return
-    loadDashboard()
-  }, [isAuthenticated, loadDashboard])
-
-  useEffect(() => {
-    if (tab === "users" && !users) loadUsers()
-    if (tab === "metrics" && !metrics) loadMetrics()
-    if (tab === "oauth" && oauthApps.length === 0) {
-      adminApi.listOAuthApps().then((r) => setOauthApps(r.data ?? [])).catch(() => {})
-    }
-  }, [tab])
+    if (tab === "users" && !users.data && !users.error && !users.loading) void loadUsers(1, "")
+    if (tab === "metrics" && !metrics.data && !metrics.error && !metrics.loading) void loadMetrics()
+  }, [tab, isAuthenticated, users.data, users.error, users.loading, metrics.data, metrics.error, metrics.loading, loadUsers, loadMetrics])
 
   const handleLogout = async () => {
     await logout()
@@ -117,12 +127,7 @@ export function AdminDashboard() {
       <header className="flex-shrink-0 border-b border-white/[0.06] bg-void/50 backdrop-blur-xl">
         <div className="max-w-[1400px] mx-auto px-5 md:px-10 h-16 md:h-[68px] flex items-center gap-6">
           <Link href="/mail" className="flex items-center gap-2.5 group">
-            <span className="relative w-6 h-6 flex items-center justify-center">
-              <span className="absolute inset-0 rounded-full bg-starlight/20 blur-md group-hover:bg-starlight/40 transition-all duration-700" />
-              <svg viewBox="0 0 24 24" className="relative w-4 h-4 text-starlight" aria-label="StarlightMail 星标">
-                <path d="M12 2 L13.5 9 L20 10.5 L13.5 12 L12 19 L10.5 12 L4 10.5 L10.5 9 Z" fill="currentColor" opacity="0.9" />
-              </svg>
-            </span>
+            <BrandMark />
             <span className="text-display text-lg text-bone tracking-tight">StarlightMail</span>
           </Link>
 
@@ -181,43 +186,40 @@ export function AdminDashboard() {
 
       <main className="flex-1 max-w-[1400px] mx-auto px-5 md:px-10 py-8 md:py-12 w-full">
         <AnimatePresence mode="wait">
-          {error && !loading && (
-            <motion.div
-              key="error-banner"
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              className="flex items-start gap-2.5 px-4 py-3 rounded-xl border border-starlight/25 bg-starlight/[0.05] mb-8"
-            >
-              <Warning size={13} weight="light" className="text-starlight flex-shrink-0 mt-0.5" />
-              <span className="text-[12.5px] text-bone/75 leading-[1.6] font-light">{error}</span>
-            </motion.div>
-          )}
-
           {tab === "overview" && (
             <OverviewTab
-              stats={stats}
-              oauthApps={oauthApps}
-              loading={loading}
+              stats={overview.data}
+              oauthApps={oauth.data}
+              loading={overview.loading || !overview.data && !overview.error}
+              error={overview.error}
+              oauthError={oauth.error}
+              onOAuthRetry={oauth.retry}
               onRefresh={loadDashboard}
             />
           )}
           {tab === "users" && (
             <UsersTab
-              users={users}
+              users={users.data}
+              loading={users.loading || !users.data && !users.error}
+              error={users.error}
+              onRetry={users.retry}
               onLoad={loadUsers}
             />
           )}
           {tab === "oauth" && (
             <OAuthTab
-              apps={oauthApps}
-              onRefresh={loadDashboard}
-              onAppsChange={setOauthApps}
+              apps={oauth.data}
+              loading={oauth.loading}
+              error={oauth.error}
+              onRefresh={loadOAuth}
+              onAppsChange={oauth.setData}
             />
           )}
           {tab === "metrics" && (
             <MetricsTab
-              metrics={metrics}
+              metrics={metrics.data}
+              loading={metrics.loading || !metrics.data && !metrics.error}
+              error={metrics.error}
               onRefresh={loadMetrics}
             />
           )}
@@ -242,27 +244,29 @@ function OverviewTab({
   stats,
   oauthApps,
   loading,
+  error,
+  oauthError,
+  onOAuthRetry,
   onRefresh,
 }: {
   stats: DashboardStats | null
-  oauthApps: AdminOAuthApp[]
+  oauthApps: AdminOAuthApp[] | null
   loading: boolean
+  error: string | null
+  oauthError: string | null
+  onOAuthRetry: () => void
   onRefresh: () => void
 }) {
   const reduce = useReducedMotion()
 
-  if (loading) return <OverviewSkeleton />
-
-  if (!stats) return null
-
-  const cards = [
+  const cards = stats ? [
     { label: "总用户", value: stats.totalUsers, icon: Users, accent: "text-starlight" },
     { label: "活跃用户", value: stats.activeUsers, icon: CheckCircle, accent: "text-emerald-400" },
     { label: "待激活", value: stats.pendingUsers, icon: Clock, accent: "text-aurora" },
     { label: "已禁用", value: stats.disabledUsers, icon: Warning, accent: "text-starlight-soft" },
     { label: "OAuth 应用", value: stats.totalOAuthApps, icon: Key, accent: "text-nebula" },
     { label: "活跃会话", value: stats.activeSessions, icon: Shield, accent: "text-starlight" },
-  ]
+  ] : []
 
   return (
     <motion.div
@@ -293,6 +297,8 @@ function OverviewTab({
         </button>
       </div>
 
+      {error && <LoadError message={error} retry={onRefresh} />}
+      {loading && !stats && <OverviewSkeleton />}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 md:gap-5 mb-12">
         {cards.map((c, i) => (
           <motion.div
@@ -322,7 +328,8 @@ function OverviewTab({
       <div className="editorial-divider mb-12" />
 
       <SectionEyebrow label="接入星图 · OAuth 应用总览" />
-      {oauthApps.length === 0 ? (
+      {oauthError && <LoadError message={oauthError} retry={onOAuthRetry} />}
+      {!oauthApps ? (oauthError ? null : <p role="status">正在加载 OAuth 应用…</p>) : oauthApps.length === 0 ? (
         <div className="glass rounded-2xl p-10 text-center card-noise relative overflow-hidden">
           <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full pointer-events-none opacity-50"
             style={{ background: "radial-gradient(circle, rgba(184,168,217,0.12) 0%, transparent 60%)" }}
@@ -393,17 +400,27 @@ function OverviewSkeleton() {
 
 function UsersTab({
   users,
+  loading,
+  error,
+  onRetry,
   onLoad,
 }: {
-  users: PaginatedUsers | null
-  onLoad: (page?: number, search?: string) => void
+  users: (PaginatedUsers & { search: string }) | null
+  loading: boolean
+  error: string | null
+  onRetry: () => void
+  onLoad: (page: number, search: string) => void
 }) {
   const reduce = useReducedMotion()
-  const [search, setSearch] = useState("")
+  const [search, setSearch] = useState(users?.search ?? "")
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveOk, setSaveOk] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (users) setSearch(users.search)
+  }, [users?.search])
 
   const handleSearch = () => onLoad(1, search)
 
@@ -415,7 +432,7 @@ function UsersTab({
       await adminApi.updateUser(id, payload)
       setSaveOk(true)
       setEditingUser(null)
-      onLoad(users?.page ?? 1, search)
+      onLoad(users?.page ?? 1, users?.search ?? "")
       setTimeout(() => setSaveOk(false), 2000)
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : "保存失败，请重试"
@@ -475,13 +492,15 @@ function UsersTab({
         </div>
       )}
 
-      {!users ? (
+      {error && <LoadError message={error} retry={onRetry} />}
+      {loading && <p role="status" className="mb-4 text-sm text-bone/65">正在加载用户…</p>}
+      {!users ? (loading ? (
         <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="glass rounded-xl p-5 h-[64px] animate-pulse" style={{ animationDelay: `${i * 40}ms` }} />
           ))}
         </div>
-      ) : !users.users?.length ? (
+      ) : null) : users.page <= 1 && !users.users?.length ? (
         <div className="glass rounded-2xl p-10 text-center card-noise relative overflow-hidden">
           <div className="text-bone/50 text-[13px] font-light">没有找到匹配的用户</div>
         </div>
@@ -546,14 +565,17 @@ function UsersTab({
             </table>
           </div>
 
-          {users.hasMore && (
-            <div className="px-5 py-4 border-t border-white/[0.04] flex items-center justify-center">
+          {(users.hasMore || users.page > 1) && (
+            <div className="px-5 py-4 border-t border-white/[0.04] flex items-center justify-center gap-5 text-[12px] text-bone/70">
               <button
-                onClick={() => onLoad((users.page ?? 1) + 1, search)}
-                className="text-[12px] text-bone/50 hover:text-bone transition-colors duration-500"
+                disabled={loading || users.page <= 1}
+                onClick={() => onLoad(users.page - 1, users.search)}
+                className="hover:text-bone disabled:opacity-40"
               >
-                加载更多
+                上一页
               </button>
+              <span>第 {users.page} / {Math.max(users.page, Math.ceil(users.total / users.pageSize))} 页</span>
+              <button disabled={loading || !users.hasMore} onClick={() => onLoad(users.page + 1, users.search)} className="hover:text-bone disabled:opacity-40">下一页</button>
             </div>
           )}
         </div>
@@ -575,51 +597,72 @@ function UsersTab({
 
 function OAuthTab({
   apps,
+  loading,
+  error,
   onRefresh,
   onAppsChange,
 }: {
-  apps: AdminOAuthApp[]
+  apps: AdminOAuthApp[] | null
+  loading: boolean
+  error: string | null
   onRefresh: () => void
-  onAppsChange: (apps: AdminOAuthApp[]) => void
+  onAppsChange: React.Dispatch<React.SetStateAction<AdminOAuthApp[] | null>>
 }) {
   const reduce = useReducedMotion()
   const [showCreate, setShowCreate] = useState(false)
   const [editingApp, setEditingApp] = useState<AdminOAuthApp | null>(null)
   const [confirmDeleteApp, setConfirmDeleteApp] = useState<AdminOAuthApp | null>(null)
   const [newSecret, setNewSecret] = useState<{ clientId: string; clientSecret: string } | null>(null)
+  const [operation, setOperation] = useState<{ message: string; status: "pending" | "success" | "error" } | null>(null)
+  const busy = useRef(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
-  const activeApps = apps.filter((a) => a.isActive)
-  const inactiveApps = apps.filter((a) => !a.isActive)
+  const activeApps = apps?.filter((a) => a.isActive) ?? []
+  const inactiveApps = apps?.filter((a) => !a.isActive) ?? []
 
-  const handleToggle = async (app: AdminOAuthApp) => {
+  const perform = async (label: string, action: () => Promise<void>) => {
+    if (busy.current || loading) return
+    busy.current = true
+    setOperation({ message: `${label}中…`, status: "pending" })
     try {
-      const res = await adminApi.updateOAuthApp(app.id, { isActive: !app.isActive })
-      onAppsChange(apps.map((a) => (a.id === app.id ? res.data : a)))
-    } catch {}
+      await action()
+      setOperation({ message: `${label}成功`, status: "success" })
+    } catch (e) {
+      setOperation({ message: `${label}失败${e instanceof Error ? `：${e.message}` : ""}`, status: "error" })
+    } finally {
+      busy.current = false
+    }
   }
 
-  const handleRefreshSecret = async (app: AdminOAuthApp) => {
-    try {
+  const handleToggle = (app: AdminOAuthApp) => perform(app.isActive ? "停用应用" : "启用应用", async () => {
+      const res = await adminApi.updateOAuthApp(app.id, { isActive: !app.isActive })
+      onAppsChange((current) => current?.map((a) => a.id === app.id ? res.data : a) ?? null)
+  })
+
+  const handleRefreshSecret = (app: AdminOAuthApp) => perform("轮换密钥", async () => {
       const res = await adminApi.refreshOAuthAppSecret(app.id)
       setNewSecret(res.data)
-    } catch {}
-  }
+  })
 
-  const handleDelete = async (app: AdminOAuthApp) => {
+  const handleDelete = (app: AdminOAuthApp) => perform("销毁应用", async () => {
+    setDeleteError(null)
     try {
       await adminApi.deleteOAuthApp(app.id)
-      onAppsChange(apps.filter((a) => a.id !== app.id))
+      onAppsChange((current) => current?.filter((a) => a.id !== app.id) ?? null)
       setConfirmDeleteApp(null)
-    } catch {}
-  }
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "销毁失败，请重试")
+      throw e
+    }
+  })
 
   const handleCreated = (app: AdminOAuthApp) => {
-    onAppsChange([app, ...apps])
+    onAppsChange((current) => [app, ...(current ?? [])])
     setShowCreate(false)
   }
 
   const handleUpdated = (app: AdminOAuthApp) => {
-    onAppsChange(apps.map((a) => (a.id === app.id ? app : a)))
+    onAppsChange((current) => current?.map((a) => a.id === app.id ? app : a) ?? null)
     setEditingApp(null)
   }
 
@@ -644,9 +687,11 @@ function OAuthTab({
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-mono-cosmic text-bone/35">{apps.length} 只已登记</span>
+          {apps && <span className="text-mono-cosmic text-bone/35">{apps.length} 只已登记</span>}
           <button
             onClick={onRefresh}
+            aria-label="刷新 OAuth 应用"
+            disabled={loading || operation?.status === "pending"}
             className="inline-flex items-center gap-2 h-9 px-4 rounded-full border border-white/[0.08] bg-white/[0.02] text-bone/55 hover:text-bone hover:border-white/[0.16] transition-all duration-500 text-[12px]"
           >
             <ArrowsClockwise size={13} weight="light" />
@@ -661,7 +706,11 @@ function OAuthTab({
         </div>
       </div>
 
-      {apps.length === 0 && !showCreate ? (
+      {error && <LoadError message={error} retry={onRefresh} />}
+      {loading && <p role="status" className="mb-4 text-sm text-bone/65">正在加载 OAuth 应用…</p>}
+      {operation && <p role={operation.status === "error" ? "alert" : "status"} className="mb-5 text-sm text-starlight">{operation.message}</p>}
+
+      {apps === null ? (!loading && error ? null : <p role="status">正在加载 OAuth 应用…</p>) : apps.length === 0 && !showCreate ? (
         <div className="glass rounded-2xl p-10 text-center card-noise relative overflow-hidden">
           <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full pointer-events-none opacity-50"
             style={{ background: "radial-gradient(circle, rgba(184,168,217,0.12) 0%, transparent 60%)" }}
@@ -699,10 +748,11 @@ function OAuthTab({
                     key={app.id}
                     app={app}
                     index={i}
+                    disabled={loading || operation?.status === "pending"}
                     onToggle={() => handleToggle(app)}
                     onEdit={() => setEditingApp(app)}
                     onRefreshSecret={() => handleRefreshSecret(app)}
-                    onDelete={() => setConfirmDeleteApp(app)}
+                    onDelete={() => { setDeleteError(null); setConfirmDeleteApp(app) }}
                   />
                 ))}
               </div>
@@ -718,10 +768,11 @@ function OAuthTab({
                     key={app.id}
                     app={app}
                     index={i}
+                    disabled={loading || operation?.status === "pending"}
                     onToggle={() => handleToggle(app)}
                     onEdit={() => setEditingApp(app)}
                     onRefreshSecret={() => handleRefreshSecret(app)}
-                    onDelete={() => setConfirmDeleteApp(app)}
+                    onDelete={() => { setDeleteError(null); setConfirmDeleteApp(app) }}
                   />
                 ))}
               </div>
@@ -756,6 +807,7 @@ function OAuthTab({
         {confirmDeleteApp && (
           <DeleteOAuthAppDialog
             app={confirmDeleteApp}
+            error={deleteError}
             onCancel={() => setConfirmDeleteApp(null)}
             onConfirm={() => handleDelete(confirmDeleteApp)}
           />
@@ -768,6 +820,7 @@ function OAuthTab({
 function OAuthManagementCard({
   app,
   index,
+  disabled,
   onToggle,
   onEdit,
   onRefreshSecret,
@@ -775,6 +828,7 @@ function OAuthManagementCard({
 }: {
   app: AdminOAuthApp
   index: number
+  disabled: boolean
   onToggle: () => void
   onEdit: () => void
   onRefreshSecret: () => void
@@ -831,7 +885,7 @@ function OAuthManagementCard({
           </div>
         </div>
 
-        <div className="pt-3 mt-3 border-t border-white/[0.04] flex items-center gap-2 flex-wrap">
+        <fieldset disabled={disabled} className="pt-3 mt-3 border-t border-white/[0.04] flex items-center gap-2 flex-wrap disabled:opacity-50">
           <button
             onClick={onToggle}
             className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11px] tracking-wide transition-all duration-300 border ${
@@ -863,7 +917,7 @@ function OAuthManagementCard({
             <Trash size={11} weight="light" />
             销毁
           </button>
-        </div>
+        </fieldset>
       </div>
     </motion.div>
   )
@@ -871,16 +925,21 @@ function OAuthManagementCard({
 
 function MetricsTab({
   metrics,
+  loading,
+  error,
   onRefresh,
 }: {
   metrics: SystemMetrics | null
+  loading: boolean
+  error: string | null
   onRefresh: () => void
 }) {
   const reduce = useReducedMotion()
 
   if (!metrics) {
+    if (error) return <LoadError message={error} retry={onRefresh} />
     return (
-      <div className="flex items-center justify-center py-20">
+      <div role="status" aria-label="正在加载指标" className="flex items-center justify-center py-20">
         <ArrowsClockwise size={18} weight="light" className="text-starlight animate-spin" />
       </div>
     )
@@ -905,12 +964,14 @@ function MetricsTab({
         </div>
         <button
           onClick={onRefresh}
+          disabled={loading}
           className="inline-flex items-center gap-2 h-9 px-4 rounded-full border border-white/[0.08] bg-white/[0.02] text-bone/55 hover:text-bone hover:border-white/[0.16] transition-all duration-500 text-[12px]"
         >
           <ArrowsClockwise size={13} weight="light" />
           <span>刷新</span>
         </button>
       </div>
+      {error && <LoadError message={error} retry={onRefresh} />}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-5 mb-12">
         <StatCard label="待激活" value={metrics.usersByStatus?.pending ?? 0} />
@@ -1353,12 +1414,14 @@ function EditOAuthAppModal({
 
 function DeleteOAuthAppDialog({
   app,
+  error,
   onCancel,
   onConfirm,
 }: {
   app: AdminOAuthApp
+  error: string | null
   onCancel: () => void
-  onConfirm: () => void
+  onConfirm: () => Promise<void>
 }) {
   const [typed, setTyped] = useState("")
   const [busy, setBusy] = useState(false)
@@ -1375,7 +1438,7 @@ function DeleteOAuthAppDialog({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        onClick={onCancel}
+        onClick={busy ? undefined : onCancel}
         className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
       />
       <motion.div
@@ -1390,6 +1453,7 @@ function DeleteOAuthAppDialog({
           <button
             type="button"
             onClick={onCancel}
+            disabled={busy}
             className="absolute top-5 right-5 text-bone/40 hover:text-bone transition-colors duration-500"
           >
             <X size={14} weight="light" />
@@ -1411,9 +1475,11 @@ function DeleteOAuthAppDialog({
             placeholder={app.name}
             className="w-full h-11 px-4 rounded-xl border border-white/[0.08] bg-white/[0.02] text-[14px] text-bone placeholder:text-bone/30 focus:outline-none focus:border-starlight/40 focus:bg-white/[0.04] transition-all duration-500 font-light"
           />
+          {error && <p role="alert" className="mt-3 text-sm text-starlight">{error}</p>}
           <div className="mt-6 flex items-center justify-end gap-3">
             <button
               onClick={onCancel}
+              disabled={busy}
               className="h-9 px-4 rounded-full text-[12px] text-bone/45 hover:text-bone transition-colors duration-500"
             >
               取消

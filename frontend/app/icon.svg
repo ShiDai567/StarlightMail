@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="night" x1="4" y1="0" x2="28" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#21283A"/>
+      <stop offset="1" stop-color="#090B14"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="7" y1="11" x2="25" y2="25" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F2E3C6"/>
+      <stop offset="1" stop-color="#BD9969"/>
+    </linearGradient>
+  </defs>
+
+  <rect x=".5" y=".5" width="31" height="31" rx="8" fill="url(#night)" stroke="#51505A"/>
+  <path d="M16.75 11.5h-8.5a2.5 2.5 0 0 0-2.5 2.5v8.25a2.5 2.5 0 0 0 2.5 2.5h15.5a2.5 2.5 0 0 0 2.5-2.5V16
+           M6.5 12.5l8.35 6.3a1.9 1.9 0 0 0 2.3 0l4.1-3.1"
+        fill="none" stroke="url(#gold)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M23.5 3.75c.9 3.65 1.7 4.45 5.25 5.5-3.55 1.05-4.35 1.85-5.25 5.5-.9-3.65-1.7-4.45-5.25-5.5 3.55-1.05 4.35-1.85 5.25-5.5Z" fill="#FFF0D3"/>
+</svg>

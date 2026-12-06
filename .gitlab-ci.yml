@@ -51,7 +51,7 @@ pages-build:
     # GitLab Pages hosts static files; middleware, API handlers, and SSR cannot run there.
     # Temporarily exclude the auth middleware from this static-only build.
     - mv middleware.ts middleware.ts.ci-disabled
-    - trap 'mv middleware.ts.ci-disabled middleware.ts' EXIT
+    - trap 'mv "$CI_PROJECT_DIR/frontend/middleware.ts.ci-disabled" "$CI_PROJECT_DIR/frontend/middleware.ts"' EXIT
     - export NEXT_BASE_PATH="$(node -e 'const url = new URL(process.env.CI_PAGES_URL); process.stdout.write(url.pathname.replace(/\/$/, ""))')"
     - NEXT_OUTPUT=export npm run build
     - cd ..

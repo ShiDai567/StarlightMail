@@ -3,6 +3,7 @@
 import { motion } from "motion/react"
 import { ArrowUpRight, Sparkle } from "@phosphor-icons/react"
 import { Button } from "./Button"
+import { membershipContact } from "@/lib/accountNavigation"
 
 export function MarketingHero() {
   return (
@@ -56,7 +57,7 @@ export function MarketingHero() {
             <Button
               variant="ghost"
               size="lg"
-              href="#pricing"
+              href={membershipContact}
               trailing={<ArrowUpRight size={14} weight="light" />}
             >
               申请入会

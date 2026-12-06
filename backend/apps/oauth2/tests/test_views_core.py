@@ -234,20 +234,37 @@ class TestAuthorizeView:
 
     def test_authorize_post_denied(self, client, oauth2_app):
         """OAU-A-003-02: 用户拒绝授权"""
+        from urllib.parse import parse_qs, urlsplit
+
+        oauth2_app.redirect_uri += "?existing=kept"
+        oauth2_app.save(update_fields=["redirect_uri"])
         response = client.post(
             "/oauth/authorize",
             data=json.dumps({
                 "client_id": oauth2_app.client_id,
                 "redirect_uri": oauth2_app.redirect_uri,
                 "scope": "profile email",
-                "state": "test_state",
+                "state": "星光 + &",
                 "approved": False,
             }),
             content_type="application/json",
         )
         assert response.status_code == 200
-        data = json.loads(response.content)
-        assert "access_denied" in data.get("redirect_url", "")
+        query = parse_qs(urlsplit(response.json()["redirect_url"]).query)
+        assert query == {"existing": ["kept"], "error": ["access_denied"], "state": ["星光 + &"]}
+        assert not OAuth2AuthorizationCode.objects.filter(application=oauth2_app).exists()
+
+    def test_authorize_post_denied_rejects_unregistered_callback(self, client, oauth2_app):
+        response = client.post(
+            "/oauth/authorize",
+            data=json.dumps({
+                "client_id": oauth2_app.client_id,
+                "redirect_uri": "https://attacker.invalid/steal",
+                "approved": False,
+            }),
+            content_type="application/json",
+        )
+        assert response.status_code == 400
 
     def test_authorize_post_not_authenticated(self, client, oauth2_app):
         """OAU-A-003-03: 用户未登录"""

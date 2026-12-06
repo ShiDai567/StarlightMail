@@ -1,0 +1,27 @@
+# Non-secret settings used only by pytest via test_settings.py.
+database:
+  type: sqlite3
+  db_name: ":memory:"
+  username: ""
+  password: ""
+  host: ""
+  port: ""
+
+media:
+  url: "/media/"
+  root: "media"
+
+mail_domains:
+  els.edu.rs:
+    smtp_host: "smtp.example.test"
+    smtp_port: 587
+    smtp_use_tls: true
+    imap_host: "imap.example.test"
+    imap_port: 993
+    imap_use_ssl: true
+
+oauth2:
+  access_token_expire_seconds: 3600
+  refresh_token_expire_seconds: 604800
+
+admin_users: []

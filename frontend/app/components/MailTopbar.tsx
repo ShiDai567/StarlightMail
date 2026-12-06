@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { BrandMark } from "./BrandMark"
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { MagnifyingGlass, Bell, PenNib, ArrowsClockwise, X } from "@phosphor-icons/react"
@@ -63,17 +64,8 @@ export function MailTopbar({ query, onQuery, onCompose, composing, onSync, synci
     >
       <div className="h-full px-4 md:px-8 flex items-center gap-4 md:gap-6">
         {/* Wordmark */}
-        <Link href="/" className="flex items-center gap-2.5 group">
-          <span className="relative w-6 h-6 flex items-center justify-center">
-            <span className="absolute inset-0 rounded-full bg-starlight/20 blur-md group-hover:bg-starlight/40 transition-all duration-700" />
-            <svg viewBox="0 0 24 24" className="relative w-4 h-4 text-starlight" aria-label="StarlightMail 星标">
-              <path
-                d="M12 2 L13.5 9 L20 10.5 L13.5 12 L12 19 L10.5 12 L4 10.5 L10.5 9 Z"
-                fill="currentColor"
-                opacity="0.9"
-              />
-            </svg>
-          </span>
+        <Link href="/" className="flex items-center gap-2.5 group" aria-label="StarlightMail 首页">
+          <BrandMark />
           <span className="text-display text-lg text-bone tracking-tight hidden md:block">StarlightMail</span>
         </Link>
 
@@ -213,7 +205,7 @@ function Avatar({ onClick, avatarUrl, nickname }: { onClick?: () => void; avatar
   })()
 
   return (
-    <button onClick={onClick} className="ml-0 md:ml-2 relative w-9 h-9 rounded-full overflow-hidden border border-starlight/30 group">
+    <button onClick={onClick} aria-label="账户设置" className="ml-0 md:ml-2 relative w-9 h-9 rounded-full overflow-hidden border border-starlight/30 group">
       {avatarUrl ? (
         <img
           src={mediaUrl(avatarUrl)}
