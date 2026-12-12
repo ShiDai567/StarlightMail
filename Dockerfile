@@ -23,7 +23,7 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 COPY backend/requirements.txt ./
 RUN pip install --prefix=/install -r requirements.txt
 COPY backend/ ./
-COPY backend/data/config.docker.yaml ./data/config.yaml
+COPY backend/data/config.example.yaml ./data/config.yaml
 RUN SECRET_KEY=build-only-not-for-runtime python manage.py collectstatic --noinput
 
 # One runtime image runs Next.js, Gunicorn, and Nginx.

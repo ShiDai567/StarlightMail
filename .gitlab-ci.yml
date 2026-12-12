@@ -101,3 +101,78 @@ container-image:
   needs:
     - frontend-check
     - backend-test
+
+publish-release:
+  stage: deploy
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  script:
+    - echo "Publishing GitLab Release for $CI_COMMIT_TAG"
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    name: "StarlightMail $CI_COMMIT_TAG"
+    description: |
+      ## 版本更新
+
+      **$CI_COMMIT_TAG**
+
+      本版本提供 StarlightMail 前端和 Django 后端的单镜像部署。PostgreSQL 与 Redis 由 Docker Compose 独立运行。首次部署会自动执行 Django 数据库迁移。
+
+      ## Docker 镜像
+
+      本版本镜像：`$CI_REGISTRY_IMAGE:$CI_COMMIT_TAG`。建议使用版本标签，便于确认部署版本；`:latest` 会随之后的版本发布更新。
+
+      ```sh
+      docker pull $CI_REGISTRY_IMAGE:$CI_COMMIT_TAG
+      ```
+
+      ## 首次部署（使用已构建镜像）
+
+      需要 Docker Compose。创建部署目录，并下载本版本的 Compose 文件、环境变量模板和后端配置模板：
+
+      ```sh
+      mkdir -p starlightmail
+      cd starlightmail
+      curl --fail --location "$CI_PROJECT_URL/-/raw/$CI_COMMIT_TAG/docker-compose.yml" --output docker-compose.yml
+      curl --fail --location "$CI_PROJECT_URL/-/raw/$CI_COMMIT_TAG/.env.example" --output .env
+      curl --fail --location "$CI_PROJECT_URL/-/raw/$CI_COMMIT_TAG/backend/data/config.example.yaml" --output config.yaml
+      ```
+
+      编辑 `.env`，将 `STARLIGHT_IMAGE` 设为 `$CI_REGISTRY_IMAGE`，`STARLIGHT_TAG` 设为 `$CI_COMMIT_TAG`，并替换 `SECRET_KEY`、`POSTGRES_PASSWORD` 和 `REDIS_PASSWORD`。在 `config.yaml` 中填入相同的数据库和 Redis 密码，并配置邮件域名。不要将真实密钥提交到仓库。
+
+      私有镜像仓库需要先登录。`$CI_REGISTRY` 是登录域名：
+
+      ```sh
+      docker login $CI_REGISTRY
+      docker compose pull
+      docker compose up -d
+      ```
+
+      应用默认地址为 `http://localhost`，可通过 `.env` 中的 `APP_PORT` 修改端口。使用域名部署时，请相应设置 `ALLOWED_HOSTS` 和 `CORS_ALLOWED_ORIGINS`；生产 HTTPS 应由前置 TLS 代理提供，并传递 `X-Forwarded-Proto`。
+
+      ## 已有部署升级
+
+      升级前备份数据库、`.env` 和 `config.yaml`。将 `.env` 中的 `STARLIGHT_TAG` 改为 `$CI_COMMIT_TAG`，然后在原部署目录执行：
+
+      ```sh
+      docker compose up -d --pull always --no-build
+      ```
+
+      数据库数据保存在 Docker 命名卷 `postgres_data` 中；升级时继续使用原 Compose 项目和数据卷。
+
+      上方附件提供本版本的 `docker-compose.yml`、`.env.example` 和 `config.example.yaml`。完整源码及开发环境配置请参见项目仓库。
+    ref: "$CI_COMMIT_SHA"
+    assets:
+      links:
+        - name: "docker-compose.yml"
+          url: "$CI_PROJECT_URL/-/raw/$CI_COMMIT_TAG/docker-compose.yml"
+          link_type: package
+        - name: ".env.example"
+          url: "$CI_PROJECT_URL/-/raw/$CI_COMMIT_TAG/.env.example"
+          link_type: other
+        - name: "config.example.yaml"
+          url: "$CI_PROJECT_URL/-/raw/$CI_COMMIT_TAG/backend/data/config.example.yaml"
+          link_type: other
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  needs:
+    - container-image

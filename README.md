@@ -81,7 +81,8 @@
 StarlightMail/
 ├── .gitignore                    # 根级忽略规则
 ├── README.md                     # 项目说明文档
-├── docker-compose.yml            # Docker 多容器编排
+├── docker-compose.yml            # Docker 单镜像发布部署编排
+├── docker/docker-compose.dev.yml # Docker 本地开发编排
 │
 ├── frontend/                     # 前端应用 (Next.js + TypeScript)
 │   ├── .env.development          # 开发环境变量
@@ -203,14 +204,14 @@ npm run dev
 git clone https://github.com/your-org/StarlightMail.git
 cd StarlightMail
 
-# 启动所有服务
-docker-compose up -d
+# 启动开发环境服务
+docker compose -f docker/docker-compose.dev.yml up -d --build
 
 # 查看日志
-docker-compose logs -f
+docker compose -f docker/docker-compose.dev.yml logs -f
 
 # 停止服务
-docker-compose down
+docker compose -f docker/docker-compose.dev.yml down
 ```
 
 ### 服务组件
@@ -227,7 +228,7 @@ docker-compose down
 
 部署前请修改以下文件中的配置：
 
-1. `docker-compose.yml` 中的数据库密码和 SECRET_KEY
+1. `docker/docker-compose.dev.yml` 和 `.env` 中的数据库密码及 SECRET_KEY
 2. `backend/data/config.yaml` 中的邮件服务器配置
 3. `frontend/.env.production` 中的 API 地址
 
@@ -243,23 +244,24 @@ Pages 仅提供静态文件，不能运行 Django API、Next.js 服务端渲染�
 
 ### 单镜像构建与版本发布
 
-仓库根目录的 `Dockerfile` 会把 Next.js 前端、Django/Gunicorn 后端和 Nginx 打包进同一个镜像；PostgreSQL 与 Redis 仍作为外部服务运行。创建 `v主.次.修` 格式的 tag（例如 `v1.2.3`）并推送后，GitLab CI 会先运行前后端检查，再构建镜像并推送到项目的 Container Registry，标签为 `:$CI_COMMIT_TAG` 和 `:latest`。GitLab 项目需启用 Container Registry，GitLab Runner 需要启用 Docker-in-Docker 且允许 privileged 模式。
+仓库根目录的 `Dockerfile` 会把 Next.js 前端、Django/Gunicorn 后端和 Nginx 打包进同一个镜像；PostgreSQL 与 Redis 仍作为外部服务运行。创建 `v主.次.修` 格式的 tag（例如 `v1.2.3`）并推送后，GitLab CI 会先运行前后端检查，再构建镜像并推送到项目的 Container Registry，标签为 `:$CI_COMMIT_TAG` 和 `:latest`；镜像推送成功后，CI 会在 GitLab 项目中创建同名 Release，包含镜像地址、部署步骤及 `docker-compose.yml`、`.env.example` 和配置 YAML 示例的下载链接。GitLab 项目需启用 Container Registry，GitLab Runner 需要启用 Docker-in-Docker 且允许 privileged 模式。
 
 ```bash
 git tag v1.2.3
 git push origin v1.2.3
 ```
 
-本机构建镜像并使用 `docker-compose.image.yml` 部署；需先配置 `SECRET_KEY` 环境变量：
+本机构建镜像并使用根目录 `docker-compose.yml` 部署；先复制并编辑 `.env.example` 与 `backend/data/config.example.yaml`：
 
 ```bash
-export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(50))')"
-export DEBUG=True
+cp .env.example .env
+cp backend/data/config.example.yaml config.yaml
+# 在 .env 与 config.yaml 中填写密钥、数据库/Redis 凭据和邮件域名
 docker build -t starlightmail:v1.2.3 .
-STARLIGHT_TAG=v1.2.3 docker compose -f docker-compose.image.yml up -d
+docker compose up -d
 ```
 
-应用从 `http://localhost` 提供服务，启动时自动执行 Django 数据库迁移。镜像不包含业务配置文件，Compose 默认挂载 `backend/data/config.docker.yaml`；请先修改其中数据库、Redis、邮件域名和管理员设置，确保数据库/Redis 凭据与 Compose 服务配置一致。也可通过 `STARLIGHT_CONFIG_FILE` 指定外部配置文件。使用安全的数据库凭据及 Django `SECRET_KEY`。媒体文件保存在 `media_files` 卷。拉取 GitLab 发布的镜像时，设置 `STARLIGHT_IMAGE` 为项目的 Container Registry 镜像路径（如 `registry.gitlab.com/group/project`），用 `STARLIGHT_TAG` 选择版本，并先执行 `docker login` 及 `docker compose pull`。生产环境 TLS 应由前置负载均衡器或反向代理提供，并传递 `X-Forwarded-Proto`。
+应用从 `http://localhost` 提供服务，启动时自动执行 Django 数据库迁移。Compose 默认挂载根目录的 `config.yaml`；确保其数据库/Redis 凭据与 `.env` 相同，并配置邮件域名。媒体文件保存在 `media_files` 卷。拉取 GitLab 发布的镜像时，按 `.env.example` 设置 `STARLIGHT_IMAGE` 和 `STARLIGHT_TAG`，先执行 `docker login` 及 `docker compose pull`。生产环境 TLS 应由前置负载均衡器或反向代理提供，并传递 `X-Forwarded-Proto`。
 
 ---
 

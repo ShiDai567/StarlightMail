@@ -1,0 +1,26 @@
+# Copy this file to config.yaml and replace credentials and mail settings.
+# Database/Redis credentials must match .env.
+database:
+  type: "postgresql"
+  host: "db"
+  port: 5432
+  db_name: "starlightmail"
+  username: "starlightmail"
+  password: "replace-with-a-strong-database-password"
+
+redis:
+  host: "redis"
+  port: 6379
+  password: "replace-with-a-strong-redis-password"
+  db: 2
+
+oauth2:
+  access_token_expire_seconds: 3600
+  refresh_token_expire_seconds: 604800
+
+mail_domains: {}
+admin_users: []
+
+media:
+  url: "/media/"
+  root: "data/media/"
