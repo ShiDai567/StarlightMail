@@ -437,77 +437,11 @@
 
 ---
 
-## 5. OAuth2 用户应用管理端点
+## 5. OAuth2 用户授权管理端点
 
-> 所有端点均支持 `Cookie Session` 或 `Bearer Token`（`UserSession` 或 `OAuth2AccessToken`）认证。
+用户 OAuth 应用的创建和管理由管理员后台负责，接口为 `/api/v1/admin/oauth-apps`，认证和 CRUD 测试见 `apps/admin/tests/test_views.py`。用户端仅能查看自己授权过的应用并撤销授权，支持 `Cookie Session` 或 `Bearer Token`（`UserSession` 或 `OAuth2AccessToken`）认证。
 
-### 5.1 GET/POST /api/v1/oauth/apps —— 列出/创建用户应用
-
-#### 4.1.1 GET 请求
-
-| 编号 | 场景 | 期望结果 |
-|:---:|------|---------|
-| APP-L-001-01 | 用户拥有多个应用 | 返回 `200`，`data` 数组按 `-created_at` 排序 |
-| APP-L-001-02 | 用户无应用 | 返回 `200`，`data` 为空数组 |
-| APP-L-001-03 | 携带 OAuth2 AccessToken 请求 | `get_authenticated_user` 解析成功，返回 `200` |
-| APP-L-001-04 | 未认证 | 返回 `401` |
-
-#### 4.1.2 POST 请求
-
-| 编号 | 场景 | 请求体 | 期望结果 |
-|:---:|------|--------|---------|
-| APP-C-001-01 | 完整合法参数 | `name, description, redirectUri, scopes` | 返回 `201`，含完整应用信息（含一次性 `clientSecret`） |
-| APP-C-001-02 | 仅必填项 | `name="test", redirectUri="http://a.b/c"` | 返回 `201`，`description` 为空，`scopes` 为 `["profile"]` |
-| APP-C-001-03 | `name` 为空 | `name=""` | 返回 `400`，`error: name_required` |
-| APP-C-001-04 | `name` 为空白字符 | `name="   "` | `.strip()` 后为空，返回 `400` |
-| APP-C-001-05 | `redirectUri` 为空 | `redirectUri=""` | 返回 `400`，`error: redirect_uri_required` |
-| APP-C-001-06 | `redirectUri` 格式不合法 | `redirectUri="not-a-url"` | 无格式校验，直接存入数据库（需确认行为） |
-| APP-C-001-07 | `scopes` 非数组 | `scopes="profile"` | 存入字符串而非数组（数据库 JSONField 允许） |
-| APP-C-001-08 | 请求体非 JSON | 纯文本 | 返回 `400`，`error: invalid_request` |
-| APP-C-001-09 | 并发创建 10 个应用 | 无并发冲突，均成功 |
-
-### 5.2 GET/PUT/DELETE /api/v1/oauth/apps/<app_id> —— 单个应用管理
-
-#### 4.2.1 GET 请求
-
-| 编号 | 场景 | 期望结果 |
-|:---:|------|---------|
-| APP-D-001-01 | 请求自己拥有的应用 | 返回 `200`，应用详情 |
-| APP-D-001-02 | `app_id` 存在但不属于当前用户 | 返回 `404`，`error: not_found`（注意不返回 403） |
-| APP-D-001-03 | `app_id` 为随机字符串 | 返回 `404` |
-| APP-D-001-04 | `app_id` 为特殊字符 / SQL 注入 | `app_id="' OR 1=1 --"` | 返回 `404` |
-
-#### 4.2.2 PUT 请求
-
-| 编号 | 场景 | 请求体 | 期望结果 |
-|:---:|------|--------|---------|
-| APP-U-001-01 | 更新所有可写字段 | `name, description, redirectUri, scopes, isActive` | 返回 `200`，字段已更新 |
-| APP-U-001-02 | 仅更新 `name` | `{"name":"new"}` | 其他字段不变 |
-| APP-U-001-03 | 更新 `isActive` 为 `false` | `{"isActive":false}` | 应用和用户授权记录均更新为 `false` |
-| APP-U-001-04 | 更新不存在的 `app_id` | — | 返回 `404` |
-| APP-U-001-05 | 请求体非 JSON | 纯文本 | 返回 `400` |
-| APP-U-001-06 | 传入未定义的字段 | `{"extra":"value"}` | 忽略未定义字段，返回 `200` |
-
-#### 4.2.3 DELETE 请求
-
-| 编号 | 场景 | 期望结果 |
-|:---:|------|---------|
-| APP-DL-001-01 | 删除自己拥有的应用 | 返回 `204`，关联的 `OAuth2UserAuthorization` 也被删除 |
-| APP-DL-001-02 | 删除不存在的应用 | 返回 `404` |
-| APP-DL-001-03 | 删除不属于自己的应用 | 返回 `404` |
-| APP-DL-001-04 | 删除后 GET 该应用 | 返回 `404` |
-
-### 5.3 POST /api/v1/oauth/apps/<app_id>/refresh —— 刷新应用密钥
-
-| 编号 | 场景 | 期望结果 |
-|:---:|------|---------|
-| APP-R-001-01 | 刷新自己应用的密钥 | 返回 `200`，新的 `client_secret` 与旧的不同 |
-| APP-R-001-02 | 刷新不存在的应用 | 返回 `404` |
-| APP-R-001-03 | 刷新不属于自己的应用 | 返回 `404` |
-| APP-R-001-04 | 刷新后使用旧 secret 请求 Token | `TokenView` 返回 `401 invalid_client` |
-| APP-R-001-05 | 连续刷新两次 | 第一次的 secret 已失效 |
-
-### 5.4 GET /api/v1/oauth/authorized —— 已授权应用列表
+### 5.1 GET /api/v1/oauth/authorized —— 已授权应用列表
 
 | 编号 | 场景 | 期望结果 |
 |:---:|------|---------|
@@ -516,7 +450,7 @@
 | AUTH-L-001-03 | 用户无授权 | 返回 `200`，`data` 为空数组 |
 | AUTH-L-001-04 | 未认证 | 返回 `401` |
 
-### 5.5 POST /api/v1/oauth/authorized/<auth_id>/revoke —— 撤销授权
+### 5.2 POST /api/v1/oauth/authorized/<auth_id>/revoke —— 撤销授权
 
 | 编号 | 场景 | 期望结果 |
 |:---:|------|---------|
@@ -536,7 +470,7 @@
 |:---:|------|--------|-------------|---------|
 | SQL-001 | 所有接口 | URL 参数 / 查询字符串 | `?page=1 AND 1=1` / `?page=1; DROP TABLE users;--` | 无 SQL 注入漏洞，不执行恶意语句 |
 | SQL-002 | Mail 详情 | `msg_id` | `/mail/' OR '1'='1` | Django ORM 使用参数化查询，返回 `404` |
-| SQL-003 | OAuth 应用管理 | `app_id` | `apps/' OR 1=1 --` | `OAuth2Application.objects.get(id=…)` 参数化查询，返回 `404` |
+| SQL-003 | 管理员 OAuth 应用管理 | `app_id` | `oauth-apps/' OR 1=1 --` | `OAuth2Application.objects.get(id=…)` 参数化查询，返回 `404` |
 | SQL-004 | 登录 | `email` / `password` | `email="admin' OR '1'='1"` | IMAP 验证不受 SQL 注入影响，`get_or_create` 使用参数化查询 |
 
 ### 6.2 XSS（跨站脚本攻击）
@@ -545,7 +479,7 @@
 |:---:|------|--------|-------------|---------|
 | XSS-001 | 邮件发送 | `subject` / `body` | `<script>alert('xss')</script>` | 邮件内容原样存储/发送，前端展示时需转义 HTML |
 | XSS-002 | 邮件详情 | `body_html` | 同上 | 返回的 JSON 中 `body` 字段包含原始 HTML，前端需安全渲染 |
-| XSS-003 | 应用创建 | `name` / `description` | `<img src=x onerror=alert(1)>` | 存储到数据库，前端展示时需转义 |
+| XSS-003 | 管理员创建 OAuth 应用 | `name` / `description` | `<img src=x onerror=alert(1)>` | 存储到数据库，前端展示时需转义 |
 | XSS-004 | OAuth 授权 | `state` | `?<script>alert(1)</script>` | 返回 JSON 时不执行脚本 |
 
 ### 6.3 CSRF（跨站请求伪造）
