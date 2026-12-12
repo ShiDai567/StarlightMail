@@ -1,3 +1,5 @@
+import { DEMO_MODE } from "./demoMode"
+
 /**
  * 基础 fetch 客户端。
  *
@@ -31,7 +33,6 @@ function setCookie(name: string, value: string, maxAge: number) {
   if (typeof document === "undefined") return
   document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAge}; SameSite=Lax`
 }
-
 function removeCookie(name: string) {
   if (typeof document === "undefined") return
   document.cookie = `${name}=; path=/; max-age=0; SameSite=Lax`
@@ -193,6 +194,7 @@ function handleUnauthorized(authType: "mail" | "admin") {
 }
 
 export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
+  if (DEMO_MODE) throw new ApiError("NETWORK", "演示模式不连接后端", 0)
   const {
     method = "GET",
     body,
@@ -266,6 +268,7 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
 }
 
 export async function requestBlob(path: string): Promise<Blob> {
+  if (DEMO_MODE) throw new ApiError("NETWORK", "演示模式不连接后端", 0)
   const token = getToken()
   if (!token) throw new Error("登录已过期，请重新登录")
   const response = await fetch(buildUrl(API_BASE, path), {
@@ -323,6 +326,7 @@ export async function requestUpload<T = unknown>(
   formData: FormData,
   opts: Omit<RequestOptions, "body"> = {}
 ): Promise<T> {
+  if (DEMO_MODE) throw new ApiError("NETWORK", "演示模式不连接后端", 0)
   const {
     base = "api",
     withAuth = true,

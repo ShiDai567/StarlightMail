@@ -10,6 +10,7 @@ import { useAuth } from "@/hooks/useAuth"
 import { ApiError } from "@/lib/api"
 import { membershipContact, recoveryContact, safeReturnPath } from "@/lib/accountNavigation"
 import { mailApi } from "@/lib/mailApi"
+import { DEMO_MODE, DEMO_EMAIL } from "@/lib/demoMode"
 
 const domains: { value: string; cap: string; note: string }[] = [
   { value: "els.edu.rs", cap: "els.edu.rs", note: "默认 · 总刊" },
@@ -110,7 +111,7 @@ export function LoginForm() {
           </h1>
 
           <p className="mt-4 text-bone/55 text-[14px] leading-[1.8] font-light max-w-[40ch]">
-            用你的 IMAP 授权码登录。首次登录会引导你设置本地密码，之后只需密码即可。
+            {DEMO_MODE ? `这是交互演示，无需真实账号。点击登录即可进入示例信箱（${DEMO_EMAIL}）。` : "用你的 IMAP 授权码登录。首次登录会引导你设置本地密码，之后只需密码即可。"}
           </p>
 
           <form onSubmit={onSubmit} className="mt-10 space-y-5">

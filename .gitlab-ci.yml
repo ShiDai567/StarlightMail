@@ -26,6 +26,7 @@ frontend-check:
     - npm run build
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG'
     - if: '$CI_COMMIT_BRANCH'
 
 backend-test:
@@ -38,6 +39,7 @@ backend-test:
     - python -m pytest
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG'
     - if: '$CI_COMMIT_BRANCH'
 
 pages-build:
@@ -53,7 +55,7 @@ pages-build:
     - mv middleware.ts middleware.ts.ci-disabled
     - trap 'mv "$CI_PROJECT_DIR/frontend/middleware.ts.ci-disabled" "$CI_PROJECT_DIR/frontend/middleware.ts"' EXIT
     - export NEXT_BASE_PATH="$(node -e 'const url = new URL(process.env.CI_PAGES_URL); process.stdout.write(url.pathname.replace(/\/$/, ""))')"
-    - NEXT_OUTPUT=export npm run build
+    - NEXT_PUBLIC_DEMO_MODE=true NEXT_OUTPUT=export npm run build:demo
     - cd ..
     - mkdir -p public
     - cp -a frontend/out/. public/
@@ -76,3 +78,26 @@ pages:
       - public
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+container-image:
+  stage: build
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: "$DOCKER_TLS_CERTDIR/client"
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+  script:
+    - docker build --pull --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_TAG" --tag "$CI_REGISTRY_IMAGE:latest" .
+    - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_TAG"
+    - docker push "$CI_REGISTRY_IMAGE:latest"
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  needs:
+    - frontend-check
+    - backend-test

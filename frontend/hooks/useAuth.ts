@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { authApi } from "@/lib/mailApi"
 import { ApiError, AUTH_EXPIRED_EVENT, getToken, setToken } from "@/lib/api"
+import { DEMO_MODE, DEMO_EMAIL, DEMO_TOKEN } from "@/lib/demoMode"
 
 export interface AuthState {
   token: string | null
@@ -115,6 +116,15 @@ export function useAuth() {
    *  - status === "active"  → 跳 /mail
    */
   const login = useCallback(async (email: string, password: string, remember = true) => {
+    if (DEMO_MODE) {
+      const expiresAt = Date.now() + 24 * 60 * 60 * 1000
+      setToken(DEMO_TOKEN)
+      window.localStorage.setItem(EMAIL_KEY, DEMO_EMAIL)
+      window.localStorage.setItem(EXP_KEY, String(expiresAt))
+      window.localStorage.setItem(STATUS_KEY, "active")
+      setState({ token: DEMO_TOKEN, email: DEMO_EMAIL, status: "active", expiresAt })
+      return { status: "active", email: DEMO_EMAIL, access_token: DEMO_TOKEN, token_type: "Bearer", expires_in: 86400 } as const
+    }
     const res = await authApi.login({ email, password })
     if (res.status === "pending") {
       window.sessionStorage.setItem("slm_activation_token", res.activation_token)

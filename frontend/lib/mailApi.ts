@@ -34,6 +34,8 @@
  */
 
 import { request, requestBlob, requestUpload } from "./api"
+import { DEMO_MODE, DEMO_EMAIL, DEMO_TOKEN } from "./demoMode"
+import { demoMail } from "./demoMail"
 import type { Email, FolderId } from "@/app/data"
 
 // ---------------------------------------------------------------------------
@@ -148,6 +150,7 @@ export type LoginResponse = LoginActiveResponse | LoginPendingResponse
 
 export const authApi = {
   login(payload: { email: string; password: string }) {
+    if (DEMO_MODE) return Promise.resolve({ status: "active", email: DEMO_EMAIL, access_token: DEMO_TOKEN, token_type: "Bearer", expires_in: 86400 } satisfies LoginActiveResponse)
     return request<LoginResponse>("/auth/login", {
       method: "POST",
       body: payload,
@@ -155,6 +158,7 @@ export const authApi = {
     })
   },
   activate(payload: { activation_token: string; new_password: string }) {
+    if (DEMO_MODE) return Promise.resolve({ status: "active", email: DEMO_EMAIL, access_token: DEMO_TOKEN, token_type: "Bearer", expires_in: 86400 } satisfies LoginActiveResponse)
     return request<LoginActiveResponse>("/auth/activate", {
       method: "POST",
       body: payload,
@@ -162,14 +166,17 @@ export const authApi = {
     })
   },
   logout() {
+    if (DEMO_MODE) return Promise.resolve({ ok: true })
     return request<{ ok: boolean }>("/auth/logout", { method: "POST" })
   },
   me() {
+    if (DEMO_MODE) return Promise.resolve({ email: DEMO_EMAIL, status: "active", is_activated: true, is_staff: false })
     return request<{ email: string; status: string; is_activated: boolean; is_staff: boolean }>(
       "/auth/me"
     )
   },
   getProfile() {
+    if (DEMO_MODE) return Promise.resolve({ email: DEMO_EMAIL, nickname: "Stargazer", avatar_url: "", status: "active", is_activated: true, created_at: null })
     return request<{
       email: string
       nickname: string
@@ -180,6 +187,7 @@ export const authApi = {
     }>("/auth/profile")
   },
   updateProfile(payload: { nickname: string }) {
+    if (DEMO_MODE) return Promise.resolve({ ok: true, nickname: payload.nickname, display_name: payload.nickname })
     return request<{ ok: boolean; nickname: string; display_name: string }>(
       "/auth/profile",
       { method: "PUT", body: payload }
@@ -194,6 +202,7 @@ export const authApi = {
     )
   },
   changePassword(payload: { old_password: string; new_password: string }) {
+    if (DEMO_MODE) return Promise.resolve({ ok: true })
     return request<{ ok: boolean }>("/auth/password", {
       method: "POST",
       body: payload,
@@ -224,6 +233,7 @@ function submitMessage<T>(path: string, { attachments, ...payload }: ComposePayl
 
 export const mailApi = {
   listFolders() {
+    if (DEMO_MODE) return Promise.resolve(demoMail.folders())
     return request<{ folders: MailFolder[]; starred_count?: number }>("/mail/folders")
   },
 
@@ -231,6 +241,7 @@ export const mailApi = {
     folderId: number | "starred",
     opts: { page?: number; pageSize?: number; q?: string; filter?: string } = {}
   ) {
+    if (DEMO_MODE) return Promise.resolve(demoMail.list(folderId, opts))
     return request<FolderEmailsResult>(
       folderId === "starred" ? "/mail/emails/starred" : `/mail/folders/${folderId}/emails`,
       { query: { page: opts.page ?? 1, page_size: opts.pageSize ?? 50, q: opts.q || undefined, filter: opts.filter } }
@@ -238,6 +249,7 @@ export const mailApi = {
   },
 
   getMessage(id: number) {
+    if (DEMO_MODE) return Promise.resolve(demoMail.get(id))
     return request<EmailDetail>(`/mail/emails/${id}`)
   },
 
@@ -254,14 +266,17 @@ export const mailApi = {
   },
 
   send(payload: ComposePayload) {
+    if (DEMO_MODE) return Promise.resolve(demoMail.send(payload))
     return submitMessage<SendResult>("/mail/send", payload)
   },
 
   sync() {
+    if (DEMO_MODE) return Promise.resolve(demoMail.sync())
     return request<SyncResult>("/mail/sync", { method: "POST" })
   },
 
   setRead(id: number, isRead: boolean) {
+    if (DEMO_MODE) return Promise.resolve(demoMail.markRead(id, isRead))
     return request<{ ok: boolean; is_read: boolean }>(
       `/mail/emails/${id}/read`,
       { method: "POST", body: { is_read: isRead } }
@@ -269,6 +284,7 @@ export const mailApi = {
   },
 
   setFlagged(id: number, flagged: boolean) {
+    if (DEMO_MODE) return Promise.resolve(demoMail.flag(id, flagged))
     return request<{ ok: boolean; is_flagged: boolean }>(
       `/mail/emails/${id}/flag`,
       { method: "POST", body: { flagged } }
@@ -276,6 +292,7 @@ export const mailApi = {
   },
 
   move(id: number, kind: "trash" | "archive" | "inbox" | "junk") {
+    if (DEMO_MODE) return Promise.resolve(demoMail.move(id, kind))
     return request<{ ok: boolean; folder_id: number }>(
       `/mail/emails/${id}/move`,
       { method: "POST", body: { kind } }
@@ -283,6 +300,7 @@ export const mailApi = {
   },
 
   saveDraft(payload: ComposePayload & { draft_id?: number }) {
+    if (DEMO_MODE) return Promise.resolve(demoMail.saveDraft(payload))
     return submitMessage<{ ok: boolean; draft_id: number }>("/mail/drafts", payload)
   },
 }

@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev -H 0.0.0.0",
     "build": "next build",
+    "build:demo": "NEXT_OUTPUT=export NEXT_PUBLIC_DEMO_MODE=true next build",
     "start": "next start -H 0.0.0.0",
     "lint": "next lint"
   },

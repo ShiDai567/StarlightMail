@@ -1,0 +1,63 @@
+# ============================================
+# StarlightMail 后端业务配置文件
+#
+# 注意：Django 核心配置（SECRET_KEY / DEBUG / ALLOWED_HOSTS / CORS 等）
+# 请维护在 .env 文件中，不要放在此处。
+# ============================================
+
+# --------------------------------------------
+# 数据库配置 (PostgreSQL)
+# --------------------------------------------
+database:
+  type: "postgresql"
+  host: "172.21.0.106"
+  port: 5432
+  db_name: "test_starlightmail"
+  username: "user_test"
+  password: "test"
+
+# --------------------------------------------
+# Redis 配置
+# --------------------------------------------
+redis:
+  host: "	172.21.0.104"
+  port: 6379
+  password: "redis!password"
+  db: 2
+
+# --------------------------------------------
+# OAuth2 配置
+# --------------------------------------------
+oauth2:
+  access_token_expire_seconds: 3600
+  refresh_token_expire_seconds: 604800
+
+# --------------------------------------------
+# 邮箱域名配置
+# --------------------------------------------
+mail_domains:
+  els.edu.rs:
+    smtp_host: "smtp.els.edu.rs"
+    smtp_port: 587
+    smtp_use_tls: true
+    imap_host: "imap.els.edu.rs"
+    imap_port: 993
+    imap_use_ssl: true
+
+# --------------------------------------------
+# 管理员账号配置
+# 格式：username / password（首次 migrate 时自动写入数据库）
+# 注意：明文密码仅在此处出现一次，入库后以 BCrypt/Argon2 哈希存储。
+# 生产环境部署后建议从本文件中移除明文密码。
+# --------------------------------------------
+admin_users:
+  - username: "admin"
+    password: "Starlight@2026"
+    nickname: "系统管理员"
+
+# --------------------------------------------
+# 媒体文件配置
+# --------------------------------------------
+media:
+  url: "/media/"
+  root: "data/media/"

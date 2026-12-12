@@ -64,6 +64,8 @@ htmlcov/
 
 # YAML configuration (contains sensitive data like passwords)
 data/
+!data/
+!data/config.docker.yaml
 
 # Celery
 celerybeat-schedule

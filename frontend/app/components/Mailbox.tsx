@@ -16,6 +16,7 @@ import { useMailbox } from "@/hooks/useMailbox"
 import { useEmailDetail } from "@/hooks/useEmailDetail"
 import { authApi, mailApi } from "@/lib/mailApi"
 import { loginHref } from "@/lib/accountNavigation"
+import { DEMO_MODE } from "@/lib/demoMode"
 
 type RightPane = "viewer" | "compose" | "settings"
 type MobileView = "list" | "viewer"
@@ -302,6 +303,7 @@ export function Mailbox() {
 
   return (
     <div className="relative z-10 h-dvh flex flex-col text-bone overflow-hidden">
+      {DEMO_MODE && <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 rounded-full border border-starlight/25 bg-[#11101b]/90 px-3 py-1 text-[10px] tracking-[0.14em] text-starlight backdrop-blur-xl">演示模式 · 数据仅保存在当前页面</div>}
       <MailTopbar
         query={query}
         onQuery={setQuery}

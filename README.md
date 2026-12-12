@@ -235,9 +235,31 @@ docker-compose down
 
 仓库根目录的 `.gitlab-ci.yml` 会在合并请求和分支提交中运行前端 TypeScript/Next.js 构建检查及后端 pytest。默认分支在前端检查通过后，会另外生成静态站点并发布到 GitLab Pages；GitLab 项目需启用 Pages，并使用支持 GitLab CI 的 Runner。
 
-Pages 仅提供静态文件，不能运行 Django API、Next.js 服务端渲染或 `middleware.ts` 登录门禁。因此 Pages 构建会临时移开 middleware，静态站点适用于产品主页等公开页面；邮箱、登录和 OAuth 等依赖服务端/API 的功能需要把 Django 部署到独立 HTTPS 域名。静态构建时通过 GitLab CI/CD Variables 设置 `NEXT_PUBLIC_API_BASE_URL`、`NEXT_PUBLIC_OAUTH_BASE_URL` 和 `NEXT_PUBLIC_APP_URL`，并在 Django 中允许 Pages 域名的 CORS 请求。`NEXT_BASE_PATH` 会从 GitLab Pages URL 自动推导，支持项目 Pages URL。
+Pages 仅提供静态文件，不能运行 Django API、Next.js 服务端渲染或 `middleware.ts` 登录门禁。GitLab Pages 使用独立的纯前端演示构建：在 `frontend/` 下运行 `npm run build:demo` 可生成 `out/` 静态站点，演示登录不校验账号密码，邮箱操作使用浏览器内存中的示例数据，不连接后端。普通 `npm run build` 仍是常规应用构建，沿用真实 API 接入逻辑。CI 会在 Pages 构建时临时移开 middleware，并从 GitLab Pages URL 推导 `NEXT_BASE_PATH`，支持项目 Pages URL。
+
+本地测试演示站点可运行 `cd frontend && npm run build:demo`，再使用任意静态文件服务器托管 `frontend/out/`。GitLab Pages 的演示登录表单可输入任意非空用户名和密码；所有演示写信、标星、已读和移动操作都只影响当前页面内存数据，刷新后恢复初始样例。演示构建中未实现的 API 请求会被统一拦截，不会访问后端。
 
 默认分支的 Pages URL 可在 **Deploy > Pages** 中查看。
+
+### 单镜像构建与版本发布
+
+仓库根目录的 `Dockerfile` 会把 Next.js 前端、Django/Gunicorn 后端和 Nginx 打包进同一个镜像；PostgreSQL 与 Redis 仍作为外部服务运行。创建 `v主.次.修` 格式的 tag（例如 `v1.2.3`）并推送后，GitLab CI 会先运行前后端检查，再构建镜像并推送到项目的 Container Registry，标签为 `:$CI_COMMIT_TAG` 和 `:latest`。GitLab 项目需启用 Container Registry，GitLab Runner 需要启用 Docker-in-Docker 且允许 privileged 模式。
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+本机构建镜像并使用 `docker-compose.image.yml` 部署；需先配置 `SECRET_KEY` 环境变量：
+
+```bash
+export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(50))')"
+export DEBUG=True
+docker build -t starlightmail:v1.2.3 .
+STARLIGHT_TAG=v1.2.3 docker compose -f docker-compose.image.yml up -d
+```
+
+应用从 `http://localhost` 提供服务，启动时自动执行 Django 数据库迁移。镜像不包含业务配置文件，Compose 默认挂载 `backend/data/config.docker.yaml`；请先修改其中数据库、Redis、邮件域名和管理员设置，确保数据库/Redis 凭据与 Compose 服务配置一致。也可通过 `STARLIGHT_CONFIG_FILE` 指定外部配置文件。使用安全的数据库凭据及 Django `SECRET_KEY`。媒体文件保存在 `media_files` 卷。拉取 GitLab 发布的镜像时，设置 `STARLIGHT_IMAGE` 为项目的 Container Registry 镜像路径（如 `registry.gitlab.com/group/project`），用 `STARLIGHT_TAG` 选择版本，并先执行 `docker login` 及 `docker compose pull`。生产环境 TLS 应由前置负载均衡器或反向代理提供，并传递 `X-Forwarded-Proto`。
 
 ---
 
