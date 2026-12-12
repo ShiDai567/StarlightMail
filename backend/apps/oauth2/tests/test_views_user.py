@@ -2,18 +2,12 @@
 oauth2 用户应用管理端点测试 (Section 4)
 
 覆盖接口:
-    - GET/POST /api/v1/oauth/apps
-    - GET/PUT/DELETE /api/v1/oauth/apps/<app_id>
-    - POST /api/v1/oauth/apps/<app_id>/refresh
     - GET /api/v1/oauth/authorized
     - POST /api/v1/oauth/authorized/<auth_id>/revoke
 
 测试分类:
-    1. 应用列表/创建测试 (APP-L/APP-C)
-    2. 单个应用管理测试 (APP-D/APP-U/APP-DL)
-    3. 应用密钥刷新测试 (APP-R)
-    4. 已授权应用列表测试 (AUTH-L)
-    5. 撤销授权测试 (AUTH-RV)
+    1. 已授权应用列表测试 (AUTH-L)
+    2. 撤销授权测试 (AUTH-RV)
 """
 
 import json
